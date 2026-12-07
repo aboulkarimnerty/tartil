@@ -52,7 +52,7 @@ jobs:
           print('exemple :', {k: v for k, v in rows[0].items() if k != 'text_uthmani'})
           out = {}
           for r in rows:
-              if int(r['surah']) <= 3:
+              if True:
                   out[f"{int(r['surah'])}:{int(r['ayah'])}"] = r.get('text_clean') or r['text_uthmani']
           print(len(out), 'versets ; 1:2 =', out['1:2'], '; 2:21 =', out['2:21'])
           json.dump(out, open('www/models/tilawi/verses.json', 'w'), ensure_ascii=False)
@@ -61,7 +61,7 @@ jobs:
           tok = {}
           for k, v in t.items():
               p = [int(x) for x in k.split(':')]
-              if p[0] <= 3 and (len(p) == 2 or p[1] == p[2]):
+              if len(p) == 2 or p[1] == p[2]:
                   tok[f"{p[0]}:{p[1]}"] = v
           print(len(tok), 'versets avec jetons ; 1:2 =', tok.get('1:2'))
           json.dump(tok, open('www/models/tilawi/tokens.json', 'w'))

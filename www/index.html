@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 13</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 14</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -59,7 +59,8 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .chip{border-radius:999px;padding:0 16px}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chip .ar{font-size:18px;margin-inline-start:6px}
-.bar select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px;margin-inline-start:auto}
+.bar select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
+#ssel{flex:1 1 260px}
 .queue{font-size:14px;color:var(--gold);font-weight:600}
 .page{position:relative;background:var(--card);border-radius:14px;padding:clamp(18px,4vw,40px);margin-top:6px;box-shadow:0 1px 0 var(--line),0 8px 28px -18px #0f2a4a55}
 .page::before{content:"";position:absolute;inset:8px;border:2px solid var(--gold);border-radius:10px;pointer-events:none;opacity:.55}
@@ -157,7 +158,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <section class="wrap" id="progress">
   <div class="stats" id="stats"></div>
   <div class="row"><button class="good" id="review">Réviser maintenant</button></div>
-  <p class="sub">Chaque case est un verset : gris = pas encore travaillé, orange = en cours, vert = maîtrisé, contour rouge = à réviser aujourd'hui. Touchez une case pour y aller.</p>
+  <p class="sub">Sont affichées la sourate en cours et celles que vous avez travaillées. Chaque case est un verset : gris = pas encore travaillé, orange = en cours, vert = maîtrisé, contour rouge = à réviser aujourd'hui. Touchez une case pour y aller.</p>
   <div id="surList"></div>
 </section>
 
@@ -241,12 +242,23 @@ function linkWords(D,C){
 const RANK={'':0,ok:1,unc:2,bad:3,miss:4};
 function lev(a,b){const m=b.length;let p=[...Array(m+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[m]}
 /* statut de chaque mot de référence d'après une transcription */
+function entryStatus(w,final){
+  if(w.operation==='unattempted')return final?'miss':'';
+  if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||''),d=lev(a,b);if(b.length<4?d>0:(d>1&&d/b.length>0.34))return'bad'}
+  return w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad';
+}
 function cleanStatuses(C,heard,final){
-  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>''),fz=C.map(()=>false);
-  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||'');const d=lev(a,b);if(b.length<4?d>0:(d>1&&d/b.length>0.34))fz[i]=true}
-    cs[i]=w.operation==='unattempted'?(final?'miss':''):w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad'}
-  fz.forEach((f,i)=>{if(f)cs[i]='bad'});
-  return{cs,ins:r.insertions,fz};
+  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>'');
+  for(const w of r.words)if(w.expectedIndex!=null)cs[w.expectedIndex]=entryStatus(w,final);
+  return{cs,ins:r.insertions};
+}
+/* statuts des mots de référence -> statuts des mots affichés (uthmani) */
+function projectCs(cs,final,ins){
+  const key=Q[S].id+':'+(V+1),C=refWords().words;
+  if(!words.link||words.link.key!==key){words.link=linkWords(words,C);words.link.key=key}
+  const st=words.link.map(ix=>ix.reduce((a,i)=>RANK[cs[i]]>RANK[a]?cs[i]:a,''));
+  words.link.forEach((ix,k)=>{if(ix.some(i=>cs[i]==='')&&ix.some(i=>cs[i]==='ok')&&!final)st[k]=''});
+  return{st,score:st.filter(x=>x==='ok').length/words.length,ins:ins||0,cs,info:{}};
 }
 function refWords(){const T=window.__tq,key=Q[S].id+':'+(V+1);return T&&T.ref(key)}
 function judgeHeard(heard,final,extra){
@@ -254,7 +266,7 @@ function judgeHeard(heard,final,extra){
   if(!T){const a=align(words,[...sk(heard.join(''))]);return{st:words.map((w,k)=>k>a.reach?(final?'miss':''):a.r[k]>=.8?'ok':a.r[k]>=.3?'bad':'miss'),score:a.r.filter(x=>x>=.8).length/words.length,ins:0}}
   const C=refWords().words;
   if(!words.link||words.link.key!==key){words.link=linkWords(words,C);words.link.key=key}
-  const{cs,ins,fz}=cleanStatuses(C,heard,final);const info={};
+  const{cs,ins}=cleanStatuses(C,heard,final);const info={};
   if(final&&extra){
     // 2e vérification : ressemblance du son avec chaque mot attendu (alignement forcé)
     if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
@@ -266,7 +278,11 @@ function judgeHeard(heard,final,extra){
   return{st,score:st.filter(x=>x==='ok').length/words.length,ins,cs,info};
 }
 /* ---------- affichage ---------- */
-function renderSurahs(){$('#surahs').innerHTML=Q.map((s,i)=>`<button class="chip" data-s="${i}" aria-pressed="${i===S}">${s.id}. ${esc(s.fr)}<span class="ar">${esc(s.name)}</span></button>`).join('')+`<select id="vsel" aria-label="Choisir le verset">${Q[S].v.map((_,i)=>`<option value="${i}"${i===V?' selected':''}>Verset ${i+1}</option>`).join('')}</select>`}
+function renderSurahs(){
+  if(!$('#ssel')){$('#surahs').innerHTML=`<select id="ssel" aria-label="Choisir la sourate">${Q.map((s,i)=>`<option value="${i}">${s.id}. ${esc(s.tr)} — ${esc(s.fr)} · ${esc(s.name)}</option>`).join('')}</select><select id="vsel" aria-label="Choisir le verset"></select>`}
+  $('#ssel').value=S;$('#vsel').innerHTML=Q[S].v.map((_,i)=>`<option value="${i}"${i===V?' selected':''}>Verset ${i+1}</option>`).join('');
+  try{localStorage.setItem('tartil-pos',S+':'+V)}catch(e){}
+}
 function renderVerse(){
   const memo=mode==='memo';let nextShown=false;
   $('#verse').innerHTML=words.map((w,k)=>{let c=stat(k);const hide=memo&&!revealAll&&!c&&!hinted.has(k);if(!c&&!nextShown&&res&&!done){c='next';nextShown=true}
@@ -308,7 +324,7 @@ function renderProgress(){
   const due=dueList().length;
   $('#stats').innerHTML=[[mast,'versets maîtrisés'],[cur,'versets en cours'],[due,'à réviser aujourd\'hui'],[streak,streak>1?'jours de suite':'jour de suite']].map(([n,l])=>`<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('');
   $('#review').textContent=due?`Réviser maintenant (${due})`:'Rien à réviser aujourd\'hui';$('#review').disabled=!due;
-  $('#surList').innerHTML=Q.map((s,i)=>{let a=0,b=0;const cells=s.v.map((_,v)=>{const p=P[s.id][v+1];const c=!p?'':p.b>=4?'c2':'c1';if(c==='c2')a++;else if(c)b++;return`<button class="${c}${p&&p.d<=t?' due':''}" data-g="${i}:${v}" aria-label="Verset ${v+1}">${v+1}</button>`}).join('');
+  $('#surList').innerHTML=Q.map((s,i)=>{if(i!==S&&!Object.keys(P[s.id]).length)return'';let a=0,b=0;const cells=s.v.map((_,v)=>{const p=P[s.id][v+1];const c=!p?'':p.b>=4?'c2':'c1';if(c==='c2')a++;else if(c)b++;return`<button class="${c}${p&&p.d<=t?' due':''}" data-g="${i}:${v}" aria-label="Verset ${v+1}">${v+1}</button>`}).join('');
     const n=s.v.length;return`<div class="sur"><h2><span>${s.id}. ${esc(s.tr)} — ${esc(s.fr)}</span><span class="ar">${esc(s.name)}</span></h2><div class="sub">${a} maîtrisés · ${b} en cours · ${n-a-b} pas encore travaillés · ${n} versets</div><div class="meter"><i style="width:${a/n*100}%;background:var(--ok)"></i><i style="width:${b/n*100}%;background:var(--miss)"></i></div><div class="cells">${cells}</div></div>`}).join('');
 }
 
@@ -389,52 +405,74 @@ function closeMic(){capturing=false;clearInterval(tick);lvlTarget=0;try{proc&&pr
 let sess=[],sessT=[],vStart=0,vStartSample=0;
 function pendingWords(){return sess.length-vStart}
 function capture(){
-  chunks=[];rawChunks=[];rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;ipos=0;sess=[];sessT=[];vStart=0;vStartSample=0;finalPending=false;capturing=true;
+  chunks=[];rawChunks=[];rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;ipos=0;sess=[];sessT=[];prov='';vStart=0;vStartSample=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez, l\'application suit les versets.':'J\'écoute… (le modèle finit de se charger)');
-  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-ipos>SR*2)run(false)},250);
+  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-ipos>SR*1)run(false)},200);
 }
 function wav(a){const b=new ArrayBuffer(44+a.length*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');d.setUint32(4,36+a.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,SR,true);d.setUint32(28,SR*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,a.length*2,true);for(let i=0;i<a.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,a[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
 let lastUrl=null;
 function showReplay(a){if(!a||a.length<SR*0.3)return;if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(wav(a));const el=$('#replay');el.src=lastUrl;$('#replayBox').hidden=false}
 function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);finalPending=true;if(!busy)run(true)}
 const cleanW=w=>mq(w).replace(/[ً-ٰٟ]/g,'');
+let prov='';
 async function run(final){
   if(!asr){if(final){setStatus('Le modèle se charge encore…');waitModel.then(()=>run(true))}return}
   busy=true;
   try{
-    // mode continu : on transcrit les nouvelles secondes (avec 2 s de recouvrement) et on les ajoute au fil de la séance
-    const end=recLen,st=Math.max(0,ipos-SR*2);
+    // mode continu : chaque seconde, on transcrit le nouveau son (+1,5 s de recouvrement) et on l'ajoute au fil de la séance
+    const end=recLen,st=Math.max(0,ipos-SR*1.5);
     if(end-st>SR*0.4){
       const raw16=await hqRange(st,end),seg=prep(raw16);
       const vth=Math.max(0.006,noise*3,vAvg*0.2);
       if(!window.__tq||window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:vth,minVoicedMs:250})){          // pas d'analyse sur du silence (évite les « لا »)
         const out=await asr(seg),txt=(out.text||'').trim();
         if(txt){const merged=window.__tq?window.__tq.stitch([sess.join(' '),txt]):(sess.join(' ')+' '+txt);
-          const all=merged.split(/\s+/).filter(Boolean),add=all.slice(sess.length);sess=sess.concat(add);sessT=sessT.concat(add.map(()=>st))}
-      }
+          let add=merged.split(/\s+/).filter(Boolean).slice(sess.length);
+          // le dernier mot peut être coupé en plein milieu : il reste provisoire jusqu'à la tranche suivante
+          const quiet=recLen/SR*1000-lastVoice;
+          if(!final&&quiet<600&&add.length){prov=add[add.length-1];add=add.slice(0,-1)}else prov='';
+          sess=sess.concat(add);sessT=sessT.concat(add.map(()=>st))}
+      }else prov='';
     }
     ipos=end;
+    if(final&&prov){sess.push(prov);sessT.push(Math.max(0,end-SR*1.5));prov=''}
     for(let k=0;k<5;k++){const c=follow(final);if(!c)break;await closeVerse(c);if(!c.more)break}
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final)run(true)}
 }
 /* suit la récitation : colore le verset en cours, passe au suivant quand il est fini */
+function keyAt(k){
+  if(queue){const q=queue[qi+k];return q?{s:q[0],v:q[1]}:null}
+  let s2=S,v2=V;for(let i=0;i<k;i++){v2++;if(v2>=Q[s2].v.length){if(s2>=Q.length-1)return null;s2++;v2=0}}return{s:s2,v:v2};
+}
 function follow(final){
-  for(let guard=0;guard<5;guard++){
-    const idx=[],heard=[];for(let i=vStart;i<sess.length;i++){const w=cleanW(sess[i]);if(/[ء-ي]/.test(w)){idx.push(i);heard.push(w)}}
-    $('#heard').innerHTML=heard.length?`Entendu : <span class="ar">${esc(heard.join(' ').slice(-160))}</span>`:'';
-    if(!heard.length){if(final&&!done&&res)endVerse(res.score||0,true,true);else if(final)stopSession();return null}
-    const ref=refWords();const C=ref?ref.words:words.map(w=>w.d);
-    const endAt=verseEnd(C,heard),quiet=recLen/SR*1000-lastVoice;
-    if(endAt>=0&&(endAt<heard.length-1||quiet>900||final)){
-      const used=heard.slice(0,endAt+1);
-      return{fast:judgeHeard(used,true),next:idx[endAt]+1,final};   // les mots suivants appartiennent au verset suivant
-    }
-    if(final)return{fast:judgeHeard(heard,true),next:sess.length,final};
-    const j=judgeHeard(heard,false);res=j;renderVerse();
-    const errs=j.st.filter(x=>x==='bad'||x==='miss').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…');
-    return null;
+  const T=window.__tq;
+  const idx=[],heard=[];for(let i=vStart;i<sess.length;i++){const w=cleanW(sess[i]);if(/[ء-ي]/.test(w)){idx.push(i);heard.push(w)}}
+  if(prov&&!final){const w=cleanW(prov);if(/[ء-ي]/.test(w)){idx.push(-1);heard.push(w)}}
+  $('#heard').innerHTML=heard.length?`Entendu : <span class="ar">${esc(heard.join(' ').slice(-160))}</span>`:'';
+  if(!heard.length){if(final&&!done&&res)endVerse(res.score||0,true,true);else if(final)stopSession();return null}
+  // texte continu : verset en cours + 2 suivants
+  const refs=[];for(let k=0;k<3;k++){const a=keyAt(k);if(!a)break;const r=T.ref(Q[a.s].id+':'+(a.v+1));if(!r)break;refs.push(r)}
+  const C=[],own=[];refs.forEach((r,k)=>r.words.forEach(w=>{C.push(w);own.push(k)}));
+  const n0=refs[0].words.length,r=T.TQ.judgeAttempt(C,heard);
+  const okish=w=>w.operation==='match'||(w.operation==='substitution'&&w.judgment==='correct');
+  const hits=r.words.filter(w=>w.expectedIndex!=null&&own[w.expectedIndex]>0&&okish(w));
+  const att0=r.words.filter(w=>w.expectedIndex!=null&&own[w.expectedIndex]===0&&(w.operation==='match'||w.operation==='substitution')).length;
+  const need=Math.min(2,refs[1]?refs[1].words.length:2);
+  // la lecture est passée au verset suivant : le verset en cours s'arrête juste avant
+  if(refs.length>1&&hits.length>=need&&att0>=Math.max(1,0.6*n0)){
+    const b=Math.min(...hits.map(w=>w.recognizedIndex));
+    if(b>0&&idx[b]>=0)return{fast:judgeHeard(heard.slice(0,b),true),next:idx[b],final};
   }
+  // dernier mot dit puis pause (ou fin de la séance)
+  const quiet=recLen/SR*1000-lastVoice;
+  const le=r.words.find(w=>w.expectedIndex===n0-1&&okish(w));
+  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0)return{fast:judgeHeard(heard.slice(0,le.recognizedIndex+1),true),next:idx[le.recognizedIndex]+1,final};
+  if(final)return{fast:judgeHeard(heard,true),next:sess.length,final};
+  // affichage en direct du verset en cours (tête de lecture)
+  const cs=refs[0].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===0)cs[w.expectedIndex]=entryStatus(w,false);
+  const j=projectCs(cs,false,0);res=j;renderVerse();
+  const errs=j.st.filter(x=>x==='bad'||x==='miss').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…');
   return null;
 }
 /* fin de verset : on réanalyse le verset entier d'un seul bloc (plus fiable que les tranches), puis on passe au suivant */
@@ -450,19 +488,6 @@ async function closeVerse(c){
   vStart=c.next;vStartSample=vStart<sess.length?sessT[vStart]:Math.max(0,recLen-SR);
   c.more=endVerse(j.score,c.final&&vStart>=sess.length,false);
 }
-/* fin du verset dans ce qui a été entendu : 1re fois que le dernier mot est dit (après ≥ 60 % du verset),
-   ou juste avant le début du verset suivant ; -1 si le verset n'est pas fini */
-function verseEnd(C,heard){
-  const TQ=window.__tq.TQ,last=C.length-1,good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
-  const covered=k=>TQ.judgeAttempt(C,heard.slice(0,k)).attempted>=Math.max(1,0.6*C.length);
-  for(let i=0;i<heard.length;i++)if(good(C[last],heard[i])&&covered(i+1)){const r=TQ.judgeAttempt(C,heard.slice(0,i+1));const le=r.words.find(w=>w.expectedIndex===last);if(le&&le.recognizedIndex===i)return i}
-  // début du verset suivant reconnu (ses 2 premiers mots) : le verset en cours s'arrête juste avant
-  const nk=nextKey(),nr=nk&&window.__tq.ref(nk);
-  if(nr&&nr.words.length){const n0=nr.words[0],n1=nr.words[1];
-    for(let j=1;j<heard.length;j++)if(good(n0,heard[j])&&(!n1||(heard[j+1]&&good(n1,heard[j+1])))&&covered(j))return j-1}
-  return -1;
-}
-function nextKey(){if(queue){const q=queue[qi+1];return q?Q[q[0]].id+':'+(q[1]+1):null}let s2=S,v2=V+1;if(v2>=Q[s2].v.length){if(s2>=Q.length-1)return null;s2++;v2=0}return Q[s2].id+':'+(v2+1)}
 /* clôt le verset en cours ; renvoie true si l'écoute continue sur le verset suivant */
 function endVerse(score,stopping,quietEnd){
   if(done)return false;done=true;record(score);
@@ -514,7 +539,7 @@ $('#mic').addEventListener('click',async()=>{
 document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x===b));
   $('#practice').style.display=mode==='prog'?'none':'block';$('#progress').style.display=mode==='prog'?'block':'none';if(mode==='prog')renderProgress();else{if(mode==='reciter')queue=null;renderVerse()}});
 $('#surahs').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){queue=null;load(+b.dataset.s,0)}});
-$('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;load(S,+e.target.value)}});
+$('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;load(S,+e.target.value)}else if(e.target.id==='ssel'){queue=null;load(+e.target.value,0)}});
 $('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),false)});
 $('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
 $('#restart').onclick=()=>load(S,V);
@@ -528,7 +553,7 @@ document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||mode==='
 
 /* ---------- données et capacités ---------- */
 $('#verse').textContent='Chargement du texte…';
-fetch('quran.json').then(r=>r.json()).then(d=>{Q=d;load(0,0)}).catch(()=>{$('#verse').textContent='Le texte n\'a pas pu être chargé.'});
+fetch('quran.json').then(r=>r.json()).then(d=>{Q=d;for(const s of Q)P[s.id]=P[s.id]||{};let s0=0,v0=0;try{const t=(localStorage.getItem('tartil-pos')||'').split(':').map(Number);if(Q[t[0]]&&Q[t[0]].v[t[1]]!=null){s0=t[0];v0=t[1]}}catch(e){}load(s0,v0)}).catch(()=>{$('#verse').textContent='Le texte n\'a pas pu être chargé.'});
 
 function flush(){}
 let modelReady;const waitModel=new Promise(r=>modelReady=r);
