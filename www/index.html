@@ -354,9 +354,10 @@ function onChunk(raw){
   const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
   const now=recLen/SR*1000; // horloge = son enregistré (insensible aux ralentissements du téléphone)
   sm=sm*0.6+rms*0.4;
-  if(now<600){noise=Math.max(0.002,(noise+rms)/2);return}
+  // bruit de fond = moments les plus calmes (descend vite, remonte lentement)
+  noise=sm<noise?Math.max(0.0015,sm):Math.min(0.05,noise*1.003);
   const von=Math.max(0.01,noise*3.5),thr=Math.max(von,vAvg*0.25);
-  if(sm>(heardVoice?thr:von)){heardVoice=true;lastVoice=now;vAvg=vN<20?(vAvg*vN+sm)/(vN+1):vAvg*0.97+sm*0.03;vN++}else if(!heardVoice)noise=noise*0.98+rms*0.02;
+  if(sm>(heardVoice?thr:von)){heardVoice=true;lastVoice=now;vAvg=vN<20?(vAvg*vN+sm)/(vN+1):vAvg*0.97+sm*0.03;vN++}
   if(window.__vad)window.__vad.push([Math.round(now),+sm.toFixed(4),+thr.toFixed(4)]);
   if($('#autostop').checked&&heardVoice&&now-lastVoice>2500)endCapture();
   if(recLen>SR*120)endCapture();
