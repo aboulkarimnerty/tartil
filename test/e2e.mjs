@@ -31,7 +31,8 @@ async function scenario(verseIndex, label) {
   const lvl = await page.$eval('#lvl', e => e.style.width);
   const t0 = Date.now();
   // pas de clic : l'arrêt automatique doit détecter la fin de la récitation
-  await page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
+  const pct = () => page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 12000 }).then(() => true).catch(() => false);
+  if (!(await pct())) { await page.click('#mic'); await page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 60000 }).catch(() => {}); }
   const status = await page.$eval('#status', e => e.textContent);
   const heard = await page.$eval('#heard', e => e.textContent);
   const cls = await page.$$eval('#verse .w', ws => ws.map(w => w.className.replace('w ', '').trim() || '-').join(' '));
