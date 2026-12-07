@@ -243,7 +243,7 @@ function lev(a,b){const m=b.length;let p=[...Array(m+1).keys()];for(let i=1;i<=a
 /* statut de chaque mot de référence d'après une transcription */
 function cleanStatuses(C,heard,final){
   const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>''),fz=C.map(()=>false);
-  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||'');if(lev(a,b)>(b.length>=4?1:0))fz[i]=true}
+  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||'');const d=lev(a,b);if(b.length<4?d>0:(d>1&&d/b.length>0.34))fz[i]=true}
     cs[i]=w.operation==='unattempted'?(final?'miss':''):w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad'}
   fz.forEach((f,i)=>{if(f)cs[i]='bad'});
   return{cs,ins:r.insertions,fz};
