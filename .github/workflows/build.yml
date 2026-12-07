@@ -48,7 +48,7 @@ jobs:
                   shutil.copy(os.path.join(b, f), 'tarteel-src'); print('ajouté depuis whisper-base :', f)
           print(sorted(os.listdir('tarteel-src')))
           PY
-          python -m scripts.convert --quantize --modes q8 --model_id tarteel-src
+          python -m scripts.convert --quantize --modes q8 --model_id tarteel-src --task automatic-speech-recognition-with-past
           ls -la models/tarteel-src models/tarteel-src/onnx
           mkdir -p ../model-out/tarteel/onnx
           cp models/tarteel-src/*.json ../model-out/tarteel/
