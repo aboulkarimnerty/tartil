@@ -257,6 +257,10 @@ function cleanStatuses(C,heard,final){
   for(const w of r.words)if(w.expectedIndex!=null)cs[w.expectedIndex]=entryStatus(w,final);
   return{cs,ins:r.insertions};
 }
+/* un mot reconnu juste pendant la récitation reste juste (règle : ne jamais marquer faux un mot juste) */
+let bestCs=null;
+function mergeBest(cs){if(!bestCs||bestCs.length!==cs.length)bestCs=cs.map(()=>'');cs.forEach((x,i)=>{if(x==='ok')bestCs[i]='ok'});return cs.map((x,i)=>bestCs[i]==='ok'?'ok':x)}
+function finalJ(h){const j=judgeHeard(h,true);return projectCs(mergeBest(j.cs),true,j.ins)}
 /* statuts des mots de référence -> statuts des mots affichés (uthmani) */
 function projectCs(cs,final,ins){
   const key=Q[S].id+':'+(V+1),C=refWords().words;
@@ -297,7 +301,7 @@ function renderVerse(){
   $('#memoBtns').style.display=memo?'flex':'none';
   $('#queue').textContent=queue?`Révision ${qi+1} / ${queue.length}`:'';
 }
-function load(s,v){S=s;V=v;const ta=$('#typed');if(ta)ta.value='';words=tokenize(Q[S].v[V]);res=null;hinted=new Set();revealAll=false;done=false;offset=skelLen();renderSurahs();renderVerse();setStatus(listening?'J\'écoute… récitez le verset.':'Récitez le verset avec le micro ou le clavier.')}
+function load(s,v){S=s;V=v;bestCs=null;const ta=$('#typed');if(ta)ta.value='';words=tokenize(Q[S].v[V]);res=null;hinted=new Set();revealAll=false;done=false;offset=skelLen();renderSurahs();renderVerse();setStatus(listening?'J\'écoute… récitez le verset.':'Récitez le verset avec le micro ou le clavier.')}
 function setStatus(t){$('#status').innerHTML=t}
 
 /* ---------- progrès ---------- */
@@ -473,16 +477,17 @@ function follow(final){
   // la lecture est passée au verset suivant : le verset en cours s'arrête juste avant
   if(refs.length>1&&hits.length>=need&&att0>=Math.max(1,0.6*n0)){
     const b=Math.min(...hits.map(w=>w.recognizedIndex));
-    if(b>0&&idx[b]>=0)return{fast:judgeHeard(heard.slice(0,b),true),next:idx[b],final};
+    if(b>0&&idx[b]>=0){const seed=refs[1].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===1&&entryStatus(w,false)==='ok')seed[w.expectedIndex-n0]='ok';
+      return{fast:finalJ(heard.slice(0,b)),next:idx[b],final,seed}}
   }
   // dernier mot dit puis pause (ou fin de la séance)
   const quiet=recLen/SR*1000-lastVoice;
   const le=r.words.find(w=>w.expectedIndex===n0-1&&okish(w));
-  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];return{fast:judgeHeard(heard.slice(0,le.recognizedIndex+1),true),next:nx?nx.at:recLen,final}}
-  if(final)return{fast:judgeHeard(heard,true),next:recLen,final};
+  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];return{fast:finalJ(heard.slice(0,le.recognizedIndex+1)),next:nx?nx.at:recLen,final}}
+  if(final)return{fast:finalJ(heard),next:recLen,final};
   // affichage en direct du verset en cours (tête de lecture)
   const cs=refs[0].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===0)cs[w.expectedIndex]=entryStatus(w,false);
-  const j=projectCs(cs,false,0);res=j;renderVerse();
+  const j=projectCs(mergeBest(cs),false,0);res=j;renderVerse();
   const errs=j.st.filter(x=>x==='bad'||x==='miss').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…');
   return null;
 }
@@ -492,6 +497,7 @@ async function closeVerse(c){
   // le verset suivant commence au son du premier mot qui lui appartient (petite marge avant)
   spanStart=Math.max(0,c.next-SR*0.25);committed=[];spanW=[];
   c.more=endVerse(c.fast.score,c.final&&spanStart>=recLen-SR*0.4,false);
+  if(c.more&&c.seed)bestCs=c.seed;
 }
 /* clôt le verset en cours ; renvoie true si l'écoute continue sur le verset suivant */
 function endVerse(score,stopping,quietEnd){
