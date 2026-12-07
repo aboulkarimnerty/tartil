@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 14</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 15</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -131,7 +131,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <button class="warn" id="again">À revoir</button>
     <button id="restart">Recommencer</button>
     <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
-    <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique après un silence</label>
+    <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique après 15 s de silence</label>
   </div>
   <p class="note" id="note">La reconnaissance utilise le modèle libre Tilawi (FastConformer), entraîné sur la récitation du Coran, et sa correction mot par mot, vérifiée par un alignement sur le verset attendu ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
 </main>
@@ -387,8 +387,9 @@ function onChunk(raw){
   if(sm>(heardVoice?thr:von)){heardVoice=true;lastVoice=now;vAvg=vN<20?(vAvg*vN+sm)/(vN+1):vAvg*0.97+sm*0.03;vN++}
   if(window.__vad)window.__vad.push([Math.round(now),+sm.toFixed(4),+thr.toFixed(4)]);
   if($('#autostop').checked&&heardVoice){const quiet=now-lastVoice;
-    // verset commencé puis silence de 2,5 s : on clôt ; verset fini et rien d'autre depuis 8 s : on arrête
-    if(quiet>2500&&pendingWords()>0)endCapture();else if(quiet>8000)endCapture()}
+    // comme Tarteel, le micro reste ouvert entre les versets et pendant les pauses de réflexion ;
+    // il ne s'arrête qu'après un long silence (15 s) ou quand on appuie sur le bouton
+    if(quiet>15000)endCapture()}
   if(recLen>SR*600)endCapture();
 }
 let lvlTarget=0;(function lvlLoop(){const el=document.getElementById('lvl');if(el)el.style.width=Math.min(100,lvlTarget*600)+'%';requestAnimationFrame(lvlLoop)})();
