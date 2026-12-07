@@ -361,7 +361,7 @@ function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b
 
 /* enregistrement 16 kHz + détection de fin de récitation */
 const SR=16000;
-let hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
+let sm=0,peakV=0,hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
 function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
 function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
 async function openMic(){
@@ -375,8 +375,12 @@ async function openMic(){
     gotAudio=true;$('#lvl').style.width=Math.min(100,rms*600)+'%';
     if(!capturing)return;
     const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
+    sm=sm*0.6+rms*0.4;
     if(now-capStart<600){noise=Math.max(0.002,(noise+rms)/2);return}
-    if(rms>Math.max(0.012,noise*3.5)){heardVoice=true;lastVoice=now}
+    if(sm>peakV)peakV=sm;else peakV*=0.9995;
+    const thr=Math.max(0.012,noise*3.5,peakV*0.18);
+    if(sm>thr){heardVoice=true;lastVoice=now}else if(!heardVoice)noise=noise*0.98+rms*0.02;
+    if(window.__vad)window.__vad.push([Math.round(now-capStart),+sm.toFixed(4),+thr.toFixed(4)]);
     if($('#autostop').checked&&heardVoice&&now-lastVoice>2500)endCapture();
     if(recLen>SR*120)endCapture();
   };
@@ -384,7 +388,7 @@ async function openMic(){
 }
 function closeMic(){capturing=false;clearInterval(tick);$('#lvl').style.width='0';try{proc&&proc.disconnect();hp&&hp.disconnect();src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 function capture(){
-  chunks=[];recLen=0;heardVoice=false;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
+  chunks=[];recLen=0;heardVoice=false;sm=0;peakV=0;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
   clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*1.2&&recLen<SR*30)run(false)},400);
 }

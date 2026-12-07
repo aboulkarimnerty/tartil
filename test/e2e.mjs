@@ -26,6 +26,7 @@ await page.waitForFunction(() => !!window.__whisper, null, { timeout: 180000 }).
 await page.uncheck('#chain');
 async function scenario(verseIndex, label) {
   await page.selectOption('#vsel', String(verseIndex));
+  await page.evaluate(() => { window.__vad = []; });
   await page.click('#mic');
   await page.waitForTimeout(3000);
   const lvl = await page.$eval('#lvl', e => e.style.width);
@@ -36,6 +37,8 @@ async function scenario(verseIndex, label) {
   const heard = await page.$eval('#heard', e => e.textContent);
   const cls = await page.$$eval('#verse .w', ws => ws.map(w => w.className.replace('w ', '').trim() || '-').join(' '));
   const dbg = await page.evaluate(() => JSON.stringify(window.__dbg));
+  const vad = await page.evaluate(() => (window.__vad || []).filter((_, i) => i % 6 === 0).map(x => x.join('/')).join(' '));
+  console.log(`[${label}] niveau/seuil : ${vad.slice(0, 900)}`);
   console.log(`[${label}] détails : ${dbg}`);
   console.log(`[${label}] niveau ${lvl} · analyse ${Date.now() - t0} ms\n  Statut : ${status}\n  ${heard}\n  Mots : ${cls}`);
   return parseInt((status.match(/(\d+) %/) || [0, -1])[1]);
