@@ -69,54 +69,6 @@ jobs:
           PY
           du -sh www/models/tilawi/*
 
-      # 1 bis. Deuxième avis : whisper-tiny-ar-quran (Tarteel, Apache-2.0), converti en ONNX q8.
-      - name: Récupérer Whisper tiny converti (cache)
-        id: whisper-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: whisper-out
-          key: tarteel-whisper-tiny-ar-quran-q8-tjs381-v1
-
-      - uses: actions/setup-python@v5
-        if: steps.whisper-cache.outputs.cache-hit != 'true'
-        with:
-          python-version: '3.11'
-
-      - name: Convertir Whisper tiny de Tarteel en ONNX
-        if: steps.whisper-cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch 3.8.1 https://github.com/huggingface/transformers.js tjs
-          cd tjs
-          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1" -r scripts/requirements.txt
-          python - <<'PY'
-          import os, shutil
-          from huggingface_hub import snapshot_download
-          t = snapshot_download('tarteel-ai/whisper-tiny-ar-quran', allow_patterns=['*.json','*.txt','*.bin','*.safetensors'])
-          b = snapshot_download('openai/whisper-tiny', allow_patterns=['*.json','*.txt'])
-          os.makedirs('wsrc', exist_ok=True)
-          for f in os.listdir(t):
-              if f != 'training_args.bin': shutil.copy(os.path.join(t, f), 'wsrc')
-          for f in os.listdir(b):
-              if f.endswith(('.json','.txt')) and not os.path.exists(os.path.join('wsrc', f)):
-                  shutil.copy(os.path.join(b, f), 'wsrc'); print('ajouté depuis whisper-tiny :', f)
-          print(sorted(os.listdir('wsrc')))
-          PY
-          python -m scripts.convert --quantize --modes q8 --model_id wsrc --task automatic-speech-recognition-with-past
-          mkdir -p ../whisper-out/whisper/onnx
-          cp models/wsrc/*.json ../whisper-out/whisper/
-          cp models/wsrc/onnx/encoder_model_quantized.onnx models/wsrc/onnx/decoder_model_merged_quantized.onnx ../whisper-out/whisper/onnx/
-          du -sh ../whisper-out/whisper/onnx/*
-
-      - name: Sauvegarder Whisper tiny (cache)
-        if: steps.whisper-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: whisper-out
-          key: tarteel-whisper-tiny-ar-quran-q8-tjs381-v1
-
-      - name: Placer Whisper tiny dans l'application
-        run: cp -r whisper-out/whisper www/models/ && du -sh www/models/*
-
       # 2. Bibliothèques
       - uses: actions/setup-node@v5
         with:
@@ -141,8 +93,6 @@ jobs:
           cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm www/lib/
           cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs www/lib/
           cp node_modules/@tilawi/quran-asr/dist/index.js www/lib/tilawi-quran-asr.js
-          mkdir -p www/lib/tjs
-          cp node_modules/@huggingface/transformers/dist/transformers.min.js node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm www/lib/tjs/
           du -sh www/lib/*
           cp node_modules/@capacitor/core/dist/capacitor.js www/
 

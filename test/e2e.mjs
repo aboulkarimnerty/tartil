@@ -22,7 +22,6 @@ page.on('pageerror', e => console.log('pageerror:', e.message));
 await page.goto('http://localhost:8765/index.html');
 await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 180000 });
 console.log('Modèle chargé.');
-await page.waitForFunction(() => !!window.__whisper, null, { timeout: 180000 }).then(() => console.log('Deuxième modèle chargé.')).catch(() => console.log('Deuxième modèle NON chargé.'));
 await page.uncheck('#chain');
 async function scenario(verseIndex, label) {
   await page.selectOption('#vsel', String(verseIndex));

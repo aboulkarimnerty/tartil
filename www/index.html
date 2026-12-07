@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 11</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 12</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -114,7 +114,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 </style>
   <div class="ctl">
     <button class="mic" id="mic" aria-label="Commencer la récitation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div><div id="replayBox" class="replay" hidden><span>Réécouter mon enregistrement :</span> <audio id="replay" controls preload="auto"></audio></div></div>
+    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div><div id="replayBox" class="replay" hidden><span>Réécouter ce que le modèle a reçu :</span> <audio id="replay" controls preload="auto"></audio></div></div>
     <div class="nav"><button id="prev" aria-label="Verset précédent">→ Préc.</button><button id="next" aria-label="Verset suivant">Suiv. ←</button></div>
   </div>
   <div class="kbd">
@@ -132,7 +132,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
     <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique en fin de verset</label>
   </div>
-  <p class="note" id="note">La reconnaissance utilise le modèle libre Tilawi (FastConformer), entraîné sur la récitation du Coran, et sa correction mot par mot, vérifiée par un alignement sur le verset attendu et, pour les mots douteux, par un deuxième modèle (Whisper de Tarteel) ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
+  <p class="note" id="note">La reconnaissance utilise le modèle libre Tilawi (FastConformer), entraîné sur la récitation du Coran, et sa correction mot par mot, vérifiée par un alignement sur le verset attendu ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
 </main>
 
 <style>
@@ -161,24 +161,18 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
   <div id="surList"></div>
 </section>
 
-<script src="lib/ort.wasm.min.js"></script>
 <script type="module">
 import * as TQ from './lib/tilawi-quran-asr.js';
 const prog=d=>window.dispatchEvent(new CustomEvent('asr-progress',{detail:d}));
 try{
-  ort.env.wasm.wasmPaths=new URL('lib/',location.href).href;ort.env.wasm.numThreads=1;
   const [vocab,verses,tokens]=await Promise.all(['vocab','verses','tokens'].map(f=>fetch(`models/tilawi/${f}.json`).then(r=>r.json())));
-  const r=await fetch('models/tilawi/model.onnx');const total=+r.headers.get('Content-Length')||88e6;const rd=r.body.getReader();const parts=[];let got=0,last=-1;
-  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;const pc=Math.min(99,Math.round(got/total*100));if(pc!==last){last=pc;prog(pc)}}
-  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
-  const sess=await ort.InferenceSession.create(buf,{executionProviders:['wasm']});
+  const wk=new Worker('asr-worker.js');let nid=0;const pend={};
+  await new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress')prog(m.pc);else if(m.type==='ready')ok();else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load'})});
+  const runModel=a=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);wk.postMessage({type:'run',id,audio:c},[c.buffer])});
   let dec=new TQ.TextCTCDecoder(vocab,Object.keys(vocab).length);
   const win=async a=>{
-    const feeds={};const[n0,n1]=sess.inputNames;
-    feeds[n0]=new ort.Tensor('float32',a,[1,a.length]);if(n1)feeds[n1]=new ort.Tensor('int64',BigInt64Array.from([BigInt(a.length)]),[1]);
-    const out=await sess.run(feeds);const t=Object.values(out).find(x=>x.dims.length===3);
-    const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
-    return{text:dec.decode(t.data,T,V).text,lp:{data:t.data,T,V}};
+    const t=await runModel(a);const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
+    return{text:dec.decode(t.data,T,V).text,lp:{data:t.data,T,V},ms:t.ms};
   };
   const asr=async a=>{
     const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a);
@@ -201,20 +195,8 @@ try{
     const out=[];let st=0;for(const e of r.ends){let m=0;for(let i=st;i<e;i++)m+=Math.max(tmax[i],-20);out.push(Math.exp(m/Math.max(1,e-st)));st=e}
     return out;
   };
-  window.__tq={TQ,verses,ref,forced};window.__asr=asr;window.dispatchEvent(new CustomEvent('asr-ready',{detail:asr}));
+  window.__tq={TQ,verses,ref,forced,stitch:TQ.stitchTranscripts};window.__asr=asr;window.dispatchEvent(new CustomEvent('asr-ready',{detail:asr}));
 }catch(e){console.error(e);window.dispatchEvent(new CustomEvent('asr-error',{detail:e&&e.message||e}))}
-</script>
-<script type="module">
-// Deuxième avis : whisper-tiny-ar-quran (Tarteel), chargé en arrière-plan, utilisé seulement pour les mots douteux.
-const go=async()=>{try{
-  const{pipeline,env}=await import('./lib/tjs/transformers.min.js');
-  env.allowRemoteModels=false;env.allowLocalModels=true;env.localModelPath=new URL('models/',location.href).href;
-  env.backends.onnx.wasm.wasmPaths=new URL('lib/tjs/',location.href).href;env.backends.onnx.wasm.numThreads=1;
-  const p=await pipeline('automatic-speech-recognition','whisper',{dtype:'q8',device:'wasm'});
-  window.__whisper=async a=>{const o=await p(a,a.length>16000*29?{language:'arabic',task:'transcribe',chunk_length_s:30,stride_length_s:5}:{language:'arabic',task:'transcribe'});return(o&&o.text)||''};
-  console.log('Deuxième modèle prêt');
-}catch(e){console.warn('Deuxième modèle indisponible',e)}};
-if(window.__asr)setTimeout(go,1500);else window.addEventListener('asr-ready',()=>setTimeout(go,1500),{once:true});
 </script>
 <script>
 {
@@ -361,55 +343,77 @@ function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b
 
 /* enregistrement 16 kHz + détection de fin de récitation */
 const SR=16000;
-let sm=0,peakV=0,vAvg=0,vN=0,hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
+let lp1=null,lp2=null,itext='',ipos=0,sm=0,peakV=0,vAvg=0,vN=0,hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
 function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
 function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
+const WORKLET=`class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(4096);this.n=0}}}return true}}registerProcessor('rec',R)`;
+function onChunk(raw){
+  let s=0;for(let i=0;i<raw.length;i++)s+=raw[i]*raw[i];const rms=Math.sqrt(s/raw.length);
+  gotAudio=true;lvlTarget=rms;
+  if(!capturing)return;
+  const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
+  const now=recLen/SR*1000; // horloge = son enregistré (insensible aux ralentissements du téléphone)
+  sm=sm*0.6+rms*0.4;
+  if(now<600){noise=Math.max(0.002,(noise+rms)/2);return}
+  const von=Math.max(0.01,noise*3.5),thr=Math.max(von,vAvg*0.25);
+  if(sm>(heardVoice?thr:von)){heardVoice=true;lastVoice=now;vAvg=vN<20?(vAvg*vN+sm)/(vN+1):vAvg*0.97+sm*0.03;vN++}else if(!heardVoice)noise=noise*0.98+rms*0.02;
+  if(window.__vad)window.__vad.push([Math.round(now),+sm.toFixed(4),+thr.toFixed(4)]);
+  if($('#autostop').checked&&heardVoice&&now-lastVoice>2500)endCapture();
+  if(recLen>SR*120)endCapture();
+}
+let lvlTarget=0;(function lvlLoop(){const el=document.getElementById('lvl');if(el)el.style.width=Math.min(100,lvlTarget*600)+'%';requestAnimationFrame(lvlLoop)})();
 async function openMic(){
   stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false,voiceIsolation:false}});
   if(!actx||actx.state==='closed')actx=new (window.AudioContext||window.webkitAudioContext)();
   try{await actx.resume()}catch(e){}
-  src=actx.createMediaStreamSource(stream);proc=actx.createScriptProcessor(4096,1,1);
-  hp=actx.createBiquadFilter();hp.type='highpass';hp.frequency.value=80;hp.Q.value=0.7;
-  proc.onaudioprocess=e=>{
-    const raw=e.inputBuffer.getChannelData(0);let s=0;for(let i=0;i<raw.length;i++)s+=raw[i]*raw[i];const rms=Math.sqrt(s/raw.length),now=performance.now();
-    gotAudio=true;$('#lvl').style.width=Math.min(100,rms*600)+'%';
-    if(!capturing)return;
-    const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
-    sm=sm*0.6+rms*0.4;
-    if(now-capStart<600){noise=Math.max(0.002,(noise+rms)/2);return}
-    const von=Math.max(0.012,noise*3.5),thr=Math.max(von,vAvg*0.25);
-    if(sm>(heardVoice?thr:von)){heardVoice=true;lastVoice=now;vAvg=vN<20?(vAvg*vN+sm)/(vN+1):vAvg*0.97+sm*0.03;vN++}else if(!heardVoice)noise=noise*0.98+rms*0.02;
-    if(window.__vad)window.__vad.push([Math.round(now-capStart),+sm.toFixed(4),+thr.toFixed(4)]);
-    if($('#autostop').checked&&heardVoice&&now-lastVoice>2500)endCapture();
-    if(recLen>SR*120)endCapture();
-  };
-  src.connect(hp);hp.connect(proc);proc.connect(actx.destination);
+  src=actx.createMediaStreamSource(stream);
+  hp=actx.createBiquadFilter();hp.type='highpass';hp.frequency.value=70;hp.Q.value=0.7;
+  // anti-repliement avant le passage à 16 kHz : deux passe-bas à 7 kHz
+  lp1=actx.createBiquadFilter();lp1.type='lowpass';lp1.frequency.value=7000;lp1.Q.value=0.54;
+  lp2=actx.createBiquadFilter();lp2.type='lowpass';lp2.frequency.value=7000;lp2.Q.value=1.31;
+  src.connect(hp);hp.connect(lp1);lp1.connect(lp2);
+  try{
+    await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'})));
+    proc=new AudioWorkletNode(actx,'rec');proc.port.onmessage=e=>onChunk(e.data);
+  }catch(e){
+    proc=actx.createScriptProcessor(4096,1,1);proc.onaudioprocess=ev=>onChunk(new Float32Array(ev.inputBuffer.getChannelData(0)));
+  }
+  lp2.connect(proc);proc.connect(actx.destination);
 }
-function closeMic(){capturing=false;clearInterval(tick);$('#lvl').style.width='0';try{proc&&proc.disconnect();hp&&hp.disconnect();src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
+function closeMic(){capturing=false;clearInterval(tick);lvlTarget=0;try{proc&&proc.disconnect();[hp,lp1,lp2].forEach(n=>n&&n.disconnect());src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 function capture(){
-  chunks=[];recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
+  chunks=[];recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;itext='';ipos=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
-  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*1.2&&recLen<SR*30)run(false)},400);
+  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*2.5)run(false)},300);
 }
 function wav(a){const b=new ArrayBuffer(44+a.length*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');d.setUint32(4,36+a.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,SR,true);d.setUint32(28,SR*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,a.length*2,true);for(let i=0;i<a.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,a[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
 let lastUrl=null;
-function showReplay(){const a=audio();if(a.length<SR*0.3)return;if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(wav(a));const el=$('#replay');el.src=lastUrl;$('#replayBox').hidden=false}
-function endCapture(){if(!capturing)return;showReplay();capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
+function showReplay(a){if(!a||a.length<SR*0.3)return;if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(wav(a));const el=$('#replay');el.src=lastUrl;$('#replayBox').hidden=false}
+function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
 async function run(final){
   if(!asr){if(final){setStatus('Le modèle se charge encore… analyse dès qu\'il est prêt.');waitModel.then(()=>run(true))}return}
   busy=true;const a=audio();lastRunLen=a.length;const v0=S+':'+V;
   try{
     if(a.length<SR*0.5){if(final)check('',true);return}
-    let pk=0;for(let i=0;i<a.length;i++){const v=Math.abs(a[i]);if(v>pk)pk=v}
-    const g=pk>0.001&&pk<0.5?0.5/pk:1;let an=g===1?a:a.map(v=>v*g);
-    if(final)an=trim(an);
-    const t0=performance.now(),out=await asr(an);
-    if(v0!==S+':'+V)return;
-    const t=(out&&out.text||'').trim();
-    if(final)await check(t,true,{lp:out.lp,audio:an,ms:Math.round(performance.now()-t0)});else if(!finalPending)check(t,false);
+    if(final){
+      const an=trim(prep(a));showReplay(an);
+      const t0=performance.now(),out=await asr(an);
+      if(v0!==S+':'+V)return;
+      await check((out&&out.text||'').trim(),true,{lp:out.lp,audio:an,ms:Math.round(performance.now()-t0)});
+    }else{
+      // suivi en direct léger : seulement les dernières secondes, raccordées au texte déjà entendu
+      const st=Math.max(0,ipos-SR*2),seg=prep(a.subarray(st));const out=await asr(seg);
+      if(v0!==S+':'+V||finalPending)return;
+      itext=window.__tq?window.__tq.stitch([itext,(out.text||'').trim()]):(out.text||'');ipos=a.length;
+      check(itext.trim(),false);
+    }
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final&&!done)run(true)}
 }
+/* volume : la voix est ramenée à un niveau régulier (sans écrêter) */
+function prep(a){const F=320,n=Math.floor(a.length/F);if(n<5)return a;const r=[];for(let i=0;i<n;i++){let s=0;for(let j=i*F;j<(i+1)*F;j++)s+=a[j]*a[j];r.push(Math.sqrt(s/F))}
+  r.sort((x,y)=>x-y);const lvl=r[Math.floor(n*.9)];const g=lvl>1e-4?Math.min(30,Math.max(.5,.1/lvl)):1;
+  const o=new Float32Array(a.length);for(let i=0;i<a.length;i++){const v=a[i]*g;o[i]=v>.8||v<-.8?Math.tanh(v):v}return o}
 /* enlève les silences au début et à la fin (garde 0,3 s de marge) */
 function trim(a){const F=320,n=Math.floor(a.length/F);if(n<10)return a;const r=new Float32Array(n);
   for(let i=0;i<n;i++){let s=0;for(let j=i*F;j<(i+1)*F;j++)s+=a[j]*a[j];r[i]=Math.sqrt(s/F)}
