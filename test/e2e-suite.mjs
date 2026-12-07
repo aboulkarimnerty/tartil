@@ -1,0 +1,36 @@
+// Trois versets récités à la suite (Al-Fatiha 1 à 3, pauses de 0,8 s) : l'application doit enchaîner seule.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const root = new URL('../www/', import.meta.url).pathname;
+const wav = process.argv[2];
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const f = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
+  if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+}).listen(8766);
+const browser = await chromium.launch({ channel: 'chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`] });
+const page = await browser.newPage();
+page.on('pageerror', e => console.log('pageerror:', e.message));
+await page.goto('http://localhost:8766/index.html');
+await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 180000 });
+await page.selectOption('#vsel', '0');
+await page.check('#chain');
+await page.click('#mic');
+const seen = [];
+for (let i = 0; i < 60; i++) {
+  await page.waitForTimeout(500);
+  const st = await page.evaluate(() => ({ v: document.querySelector('#vnum').textContent, s: document.querySelector('#status').textContent, on: document.querySelector('#mic').classList.contains('on') }));
+  const line = `verset ${st.v} · ${st.s}`;
+  if (seen[seen.length - 1] !== line) { seen.push(line); console.log(`[${(i / 2).toFixed(1)} s] ${line}`); }
+  if (!st.on && i > 4) break;
+}
+const prog = await page.evaluate(() => { const P = JSON.parse(localStorage.getItem('tartil') || '{}'); return [1, 2, 3].map(v => P[1] && P[1][v] ? P[1][v].best : null); });
+console.log('Scores enregistrés Al-Fatiha 1, 2, 3 :', prog);
+await browser.close(); server.close();
+if (prog.some(x => x == null || x < 90)) { console.error('ÉCHEC : l\'enchaînement des versets ne suit pas.'); process.exit(1); }
+console.log('OK : les trois versets sont suivis et enchaînés automatiquement.');
