@@ -488,9 +488,16 @@ async function seek(){
     if(!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:Math.max(0.006,noise*3,vAvg*0.2),minVoicedMs:600}))return;
     const out=await asr(prep(raw16)),txt=(out.text||'').trim();
     $('#heard').innerHTML=txt?`Entendu : <span class="ar">${esc(txt.slice(-160))}</span>`:'';
-    if(txt.split(/\s+/).length<3)return;
+    // la Basmala ouvre presque toutes les sourates : on la met de côté et on attend assez de mots après elle
+    let ws=txt.split(/\s+/).map(cleanW).filter(w=>/[\u0621-\u064A]/.test(w));
+    const bsm=['بسم','الله','الرحمن','الرحيم'],TQ=window.__tq.TQ,good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
+    let k=0;while(k<ws.length&&k<4&&good(bsm[k],ws[k]))k++;const rest=k>=3?ws.slice(k):ws;
+    if(rest.length<4){setStatus('Je cherche où vous en êtes… continuez à réciter.');return}
     setStatus('Je cherche où vous en êtes…');
-    const loc=await window.__tq.locate(txt);
+    let loc=await window.__tq.locate(rest.join(' '));
+    // vérification : ce qui a été récité doit bien correspondre au verset trouvé et aux suivants
+    if(loc){const C=[];for(let a=loc.ayah;a<loc.ayah+3;a++){const r=window.__tq.ref(loc.surah+':'+a);if(r)C.push(...r.words)}
+      const jr=TQ.judgeAttempt(C,rest);if(!(jr.correct>=Math.max(3,0.6*rest.length)))loc=null}
     if(!loc||!capturing){setStatus('Je cherche où vous en êtes… continuez à réciter.');return}
     seeking=false;load(loc.surah-1,loc.ayah-1);
     spanStart=s0;committed=[];spanW=[];headP=0;fullCs=null;lastFull=0;
