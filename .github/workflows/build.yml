@@ -148,7 +148,7 @@ jobs:
 
       - name: Tester l'application dans Chrome avec un micro simulé
         run: |
-          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -ar 48000 -ac 1 sample.wav; fi
+          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -af "adelay=1200,apad=pad_dur=9" -ar 48000 -ac 1 sample.wav; fi
           npm install --no-save playwright@1.49.1 --onnxruntime-node-install-cuda=skip
           node test/e2e.mjs "$PWD/sample.wav"
         env:

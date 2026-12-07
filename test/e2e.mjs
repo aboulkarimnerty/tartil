@@ -27,10 +27,10 @@ await page.uncheck('#chain');
 async function scenario(verseIndex, label) {
   await page.selectOption('#vsel', String(verseIndex));
   await page.click('#mic');
-  await page.waitForTimeout(9000);
+  await page.waitForTimeout(3000);
   const lvl = await page.$eval('#lvl', e => e.style.width);
   const t0 = Date.now();
-  await page.click('#mic');
+  // pas de clic : l'arrêt automatique doit détecter la fin de la récitation
   await page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
   const status = await page.$eval('#status', e => e.textContent);
   const heard = await page.$eval('#heard', e => e.textContent);

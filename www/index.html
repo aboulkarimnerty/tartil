@@ -259,10 +259,10 @@ function linkWords(D,C){
 const RANK={'':0,ok:1,unc:2,bad:3,miss:4};
 /* statut de chaque mot de référence d'après une transcription */
 function cleanStatuses(C,heard,final){
-  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>'');
-  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;
+  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>''),fz=C.map(()=>false);
+  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct')fz[i]=true;
     cs[i]=w.operation==='unattempted'?(final?'miss':''):w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad'}
-  return{cs,ins:r.insertions};
+  return{cs,ins:r.insertions,fz};
 }
 function refWords(){const T=window.__tq,key=Q[S].id+':'+(V+1);return T&&T.ref(key)}
 function judgeHeard(heard,final,extra){
@@ -270,10 +270,10 @@ function judgeHeard(heard,final,extra){
   if(!T){const a=align(words,[...sk(heard.join(''))]);return{st:words.map((w,k)=>k>a.reach?(final?'miss':''):a.r[k]>=.8?'ok':a.r[k]>=.3?'bad':'miss'),score:a.r.filter(x=>x>=.8).length/words.length,ins:0}}
   const C=refWords().words;
   if(!words.link||words.link.key!==key){words.link=linkWords(words,C);words.link.key=key}
-  const{cs,ins}=cleanStatuses(C,heard,final);const info={};
+  const{cs,ins,fz}=cleanStatuses(C,heard,final);const info={};
   if(final&&extra){
     // 2e vérification : ressemblance du son avec chaque mot attendu (alignement forcé)
-    if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
+    if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if(x==='ok'&&fz[i]&&c<.05){cs[i]='bad';return}if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
     // 3e avis : le deuxième modèle ; un mot n'est faux que si les deux modèles sont d'accord
     if(extra.w2){extra.w2.forEach((x,i)=>{const c=extra.conf?extra.conf[i]:null;if(x==='ok'&&(cs[i]==='unc'||cs[i]==='bad')&&(c==null||c>=.3)){cs[i]='ok';info.saved=(info.saved||0)+1}})}
   }
