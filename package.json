@@ -8,6 +8,7 @@
     "@capacitor/android": "8.3.8",
     "@capacitor/cli": "8.3.8",
     "@capacitor/core": "8.3.8",
+    "@huggingface/transformers": "3.8.1",
     "@tilawi/quran-asr": "0.1.0",
     "onnxruntime-web": "1.31.1"
   }

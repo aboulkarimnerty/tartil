@@ -22,18 +22,24 @@ page.on('pageerror', e => console.log('pageerror:', e.message));
 await page.goto('http://localhost:8765/index.html');
 await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 180000 });
 console.log('Modèle chargé.');
-await page.selectOption('#vsel', '1'); // Al-Fatiha, verset 2
+await page.waitForFunction(() => !!window.__whisper, null, { timeout: 180000 }).then(() => console.log('Deuxième modèle chargé.')).catch(() => console.log('Deuxième modèle NON chargé.'));
 await page.uncheck('#chain');
-await page.click('#mic');
-await page.waitForTimeout(9000);
-const lvl = await page.$eval('#lvl', e => e.style.width);
-console.log('Niveau sonore vu par la page :', lvl);
-await page.click('#mic'); // fin de la récitation
-await page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
-const status = await page.$eval('#status', e => e.textContent);
-const heard = await page.$eval('#heard', e => e.textContent);
-console.log('Statut :', status);
-console.log(heard);
+async function scenario(verseIndex, label) {
+  await page.selectOption('#vsel', String(verseIndex));
+  await page.click('#mic');
+  await page.waitForTimeout(9000);
+  const lvl = await page.$eval('#lvl', e => e.style.width);
+  const t0 = Date.now();
+  await page.click('#mic');
+  await page.waitForFunction(() => /%/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
+  const status = await page.$eval('#status', e => e.textContent);
+  const heard = await page.$eval('#heard', e => e.textContent);
+  const cls = await page.$$eval('#verse .w', ws => ws.map(w => w.className.replace('w ', '').trim() || '-').join(' '));
+  console.log(`[${label}] niveau ${lvl} · analyse ${Date.now() - t0} ms\n  Statut : ${status}\n  ${heard}\n  Mots : ${cls}`);
+  return parseInt((status.match(/(\d+) %/) || [0, -1])[1]);
+}
+const good = await scenario(1, 'bon verset 1:2');
+const bad = await scenario(2, 'autre verset 1:3 (doit être faux)');
 await browser.close(); server.close();
 if (!/[؀-ۿ]/.test(heard) || !/%/.test(status)) { console.error('ÉCHEC : la page n\'a pas analysé la récitation.'); process.exit(1); }
 console.log('OK : la page écoute et analyse la récitation.');
