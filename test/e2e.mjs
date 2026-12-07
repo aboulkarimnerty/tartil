@@ -41,5 +41,5 @@ async function scenario(verseIndex, label) {
 const good = await scenario(1, 'bon verset 1:2');
 const bad = await scenario(2, 'autre verset 1:3 (doit être faux)');
 await browser.close(); server.close();
-if (!/[؀-ۿ]/.test(heard) || !/%/.test(status)) { console.error('ÉCHEC : la page n\'a pas analysé la récitation.'); process.exit(1); }
-console.log('OK : la page écoute et analyse la récitation.');
+if (good < 90 || bad < 0 || bad > 50) { console.error(`ÉCHEC : scores inattendus (bon ${good} %, autre ${bad} %).`); process.exit(1); }
+console.log(`OK : bon verset ${good} %, autre verset ${bad} % — la page écoute, corrige et ne valide pas un verset faux.`);
