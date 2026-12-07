@@ -1,4 +1,6 @@
 node_modules/
 android/
 www/capacitor.js
+www/lib/
+www/models/
 *.apk

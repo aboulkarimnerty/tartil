@@ -12,27 +12,77 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      # 1. Modèle de reconnaissance de la récitation (Tarteel, licence Apache-2.0),
+      #    converti au format ONNX quantifié pour tourner sur le téléphone.
+      - name: Récupérer le modèle déjà converti (cache)
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: model-out
+          key: tarteel-whisper-base-ar-quran-q8-tjs381-v1
+
+      - uses: actions/setup-python@v5
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.11'
+
+      - name: Convertir le modèle Tarteel en ONNX
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch 3.8.1 https://github.com/huggingface/transformers.js tjs
+          cd tjs
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/requirements.txt
+          python -m scripts.convert --quantize --modes q8 --model_id tarteel-ai/whisper-base-ar-quran
+          ls -la models/tarteel-ai/whisper-base-ar-quran models/tarteel-ai/whisper-base-ar-quran/onnx
+          mkdir -p ../model-out/tarteel/onnx
+          cp models/tarteel-ai/whisper-base-ar-quran/*.json ../model-out/tarteel/
+          cp models/tarteel-ai/whisper-base-ar-quran/onnx/encoder_model_quantized.onnx ../model-out/tarteel/onnx/
+          cp models/tarteel-ai/whisper-base-ar-quran/onnx/decoder_model_merged_quantized.onnx ../model-out/tarteel/onnx/
+
+      - name: Placer le modèle dans l'application
+        run: |
+          mkdir -p www/models
+          cp -r model-out/tarteel www/models/
+          du -sh www/models/tarteel/*
+
+      # 2. Bibliothèques
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
 
       - name: Installer les dépendances
         run: npm install
 
+      - name: Tester le modèle sur une vraie récitation
+        run: |
+          curl -sfL -o sample.mp3 https://everyayah.com/data/Alafasy_128kbps/001002.mp3 || true
+          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -ar 16000 -ac 1 -f f32le sample.raw; fi
+          node test/asr-test.mjs sample.raw
+
+      - name: Copier transformers.js et le moteur ONNX
+        run: |
+          mkdir -p www/lib
+          cp node_modules/@huggingface/transformers/dist/transformers.min.js www/lib/
+          cp node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs www/lib/
+          cp node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm www/lib/
+          cp node_modules/@capacitor/core/dist/capacitor.js www/
+
+      # 3. Application Android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Préparer le projet Android
         run: |
-          cp node_modules/@capacitor/core/dist/capacitor.js www/
           npx cap add android
+          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n\n    <application#' android/app/src/main/AndroidManifest.xml
           npx cap sync android
+          grep -n "RECORD_AUDIO" android/app/src/main/AndroidManifest.xml
 
-      - name: Utiliser toujours la même clé (pour pouvoir mettre à jour sans désinstaller)
+      - name: Utiliser toujours la même clé (mise à jour sans désinstaller)
         run: |
           mkdir -p ~/.android
           cp debug.keystore ~/.android/debug.keystore
@@ -44,7 +94,9 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Renommer l'APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Tartil.apk
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Tartil.apk
+          ls -la Tartil.apk
 
       - name: Publier l'APK (onglet Releases)
         uses: softprops/action-gh-release@v2

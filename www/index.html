@@ -126,8 +126,9 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <button class="warn" id="again">À revoir</button>
     <button id="restart">Recommencer</button>
     <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
+    <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique en fin de verset</label>
   </div>
-  <p class="note" id="note">La vérification compare ce que la reconnaissance vocale entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
+  <p class="note" id="note">La reconnaissance utilise le modèle libre de Tarteel entraîné sur la récitation du Coran ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
 </main>
 
 <style>
@@ -156,6 +157,16 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
   <div id="surList"></div>
 </section>
 
+<script type="module">
+import {pipeline,env} from './lib/transformers.min.js';
+try{
+  env.allowRemoteModels=false;env.allowLocalModels=true;env.localModelPath=new URL('models/',location.href).href;
+  env.backends.onnx.wasm.wasmPaths=new URL('lib/',location.href).href;env.backends.onnx.wasm.numThreads=1;
+  const files={};
+  const p=await pipeline('automatic-speech-recognition','tarteel',{dtype:'q8',device:'wasm',progress_callback:x=>{if(x.status==='progress'&&x.total){files[x.file]=[x.loaded,x.total];let a=0,b=0;for(const[l,t]of Object.values(files)){a+=l;b+=t}window.dispatchEvent(new CustomEvent('asr-progress',{detail:Math.round(a/b*100)}))}}});
+  window.__asr=p;window.dispatchEvent(new CustomEvent('asr-ready',{detail:p}));
+}catch(e){console.error(e);window.dispatchEvent(new CustomEvent('asr-error',{detail:e&&e.message||e}))}
+</script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -186,7 +197,7 @@ function align(ws,spoken){
   const r=ws.map((w,k)=>w.k.length?h[k]/w.k.length:1);
   return{r,reach:bj?own[bj-1]:-1};
 }
-function stat(k){if(!res||k>res.reach)return'';const r=res.r[k];return r>=.6?'ok':r>=.25?'bad':'miss'}
+function stat(k){if(!res||k>res.reach)return'';const r=res.r[k],n=words[k].k.length;return r>=(n<=3?1:.8)?'ok':r>=.3?'bad':'miss'}
 
 /* ---------- affichage ---------- */
 function renderSurahs(){$('#surahs').innerHTML=Q.map((s,i)=>`<button class="chip" data-s="${i}" aria-pressed="${i===S}">${s.id}. ${esc(s.fr)}<span class="ar">${esc(s.name)}</span></button>`).join('')+`<select id="vsel" aria-label="Choisir le verset">${Q[S].v.map((_,i)=>`<option value="${i}"${i===V?' selected':''}>Verset ${i+1}</option>`).join('')}</select>`}
@@ -216,7 +227,8 @@ function finish(score,auto,manual){
   const pct=Math.round(score*100),ok=res?res.r.filter((r,k)=>stat(k)==='ok').length:0;
   setStatus(res&&!manual?`<b>${pct} %</b> — ${ok} mot${ok>1?'s':''} juste${ok>1?'s':''} sur ${words.length}. ${pct>=90?'Très bien !':pct>=60?'Presque : regardez les mots en couleur.':'Reprenez ce verset.'}`:`Noté : ${score>=.9?'je savais':'à revoir'}.`);
   renderVerse();
-  if(auto&&$('#chain').checked)setTimeout(()=>{if(done)go(1)},1800);
+  if(listening){if(auto&&$('#chain').checked)setTimeout(()=>{if(done&&listening){go(1);capture()}},1800);else stopSession()}
+  else if(auto&&manual&&$('#chain').checked)setTimeout(()=>{if(done)go(1)},1800);
 }
 function go(d){
   if(queue){qi=Math.max(0,Math.min(queue.length-1,qi+d));if(qi===queue.length-1&&d>0&&done){}const [s,v]=queue[qi];load(s,v);return}
@@ -234,28 +246,73 @@ function renderProgress(){
     const n=s.v.length;return`<div class="sur"><h2><span>${s.id}. ${esc(s.tr)} — ${esc(s.fr)}</span><span class="ar">${esc(s.name)}</span></h2><div class="sub">${a} maîtrisés · ${b} en cours · ${n-a-b} pas encore travaillés · ${n} versets</div><div class="meter"><i style="width:${a/n*100}%;background:var(--ok)"></i><i style="width:${b/n*100}%;background:var(--miss)"></i></div><div class="cells">${cells}</div></div>`}).join('');
 }
 
-/* ---------- micro ---------- */
-let dict=null,listening=false,fin='',part='',offset=0;
+/* ---------- micro + modèle Tarteel ---------- */
+let listening=false,offset=0,asr=null,asrErr=null;
 const mq=t=>t.replace(/[أا]لف\s+لام\s+(ميم|را|راء)/g,m=>m.includes('ميم')?'الم':'الر');
-const skelAll=()=>sk(mq(fin+' '+part));
-function skelLen(){return skelAll().length}
-function onSpeech(){const raw=(fin+' '+part).trim();check(raw,[...skelAll().slice(offset)])}
-function check(raw,sp){
-  $('#heard').innerHTML=raw?`Entendu : <span class="ar">${esc(raw.slice(-140))}</span>`:'';
-  if(raw&&!/[؀-ۿ]/.test(raw)){setStatus('Le texte reçu n\'est pas en arabe : réglez la langue de dictée sur l\'arabe.');return}
-  if(done)return;if(!sp.length){res=null;renderVerse();return}
-  res=align(words,sp);renderVerse();
-  const last=words.length-1;
-  if(res.reach===last&&stat(last)==='ok')finish(res.r.filter((r,k)=>stat(k)==='ok').length/words.length,true);
-  else{const errs=res.r.filter((r,k)=>k<=res.reach&&stat(k)!=='ok').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à corriger — continuez.`:'Très bien, continuez…')}
+function skelLen(){return 0}
+function check(raw,sp,final){
+  $('#heard').innerHTML=raw?`Entendu : <span class="ar">${esc(raw.slice(-160))}</span>`:'';
+  if(done)return;
+  if(raw&&!/[؀-ۿ]/.test(raw)){setStatus('Le texte reçu n\'est pas en arabe.');return}
+  if(!sp.length){if(final){res={r:words.map(()=>0),reach:words.length-1};finish(0,false)}else{res=null;renderVerse()}return}
+  res=align(words,sp);
+  if(final)res.reach=words.length-1;
+  renderVerse();
+  const last=words.length-1,okN=()=>res.r.filter((r,k)=>stat(k)==='ok').length;
+  if(final){finish(okN()/words.length,true);return}
+  if(res.reach===last&&stat(last)==='ok'&&!listening)finish(okN()/words.length,true);
+  else{const errs=res.r.filter((r,k)=>k<=res.reach&&stat(k)!=='ok').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…')}
 }
 function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Arrêter':'Commencer la récitation')}
-$('#mic').addEventListener('click',()=>{
-  if(!dict)return;
-  if(listening){dict.stop().catch(()=>{});setMic(false);if(res&&!done)finish(res.r.filter((r,k)=>stat(k)==='ok').length/words.length,false);return}
-  fin='';part='';offset=0;
-  dict.start().then(()=>{}).catch(e=>{setMic(false);const c=e&&(e.code||e.message||e);setStatus(String(c).includes('not_granted')?'Micro refusé. Vous pouvez toujours vous auto-évaluer avec « Je savais / À revoir ».':'Le micro n\'a pas pu démarrer. Réessayez.')});
-  setMic(true);setStatus('J\'écoute… récitez le verset.');
+
+/* enregistrement 16 kHz + détection de fin de récitation */
+const SR=16000;
+let stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
+function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
+function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
+async function openMic(){
+  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  try{actx=new AudioContext({sampleRate:SR})}catch(e){actx=new AudioContext()}
+  src=actx.createMediaStreamSource(stream);proc=actx.createScriptProcessor(4096,1,1);
+  proc.onaudioprocess=e=>{
+    if(!capturing)return;
+    const d=resample(e.inputBuffer.getChannelData(0),actx.sampleRate);chunks.push(d);recLen+=d.length;
+    let s=0;for(let i=0;i<d.length;i++)s+=d[i]*d[i];const rms=Math.sqrt(s/d.length),now=performance.now();
+    if(now-capStart<600){noise=Math.max(0.002,(noise+rms)/2);return}
+    if(rms>Math.max(0.012,noise*3.5)){heardVoice=true;lastVoice=now}
+    if($('#autostop').checked&&heardVoice&&now-lastVoice>2200)endCapture();
+    if(recLen>SR*120)endCapture();
+  };
+  src.connect(proc);proc.connect(actx.destination);
+}
+function closeMic(){capturing=false;clearInterval(tick);try{proc&&proc.disconnect();src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
+function capture(){
+  chunks=[];recLen=0;heardVoice=false;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
+  setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
+  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*2.5&&recLen<SR*28)run(false)},700);
+}
+function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
+async function run(final){
+  if(!asr){if(final){setStatus('Le modèle se charge encore… analyse dès qu\'il est prêt.');waitModel.then(()=>run(true))}return}
+  busy=true;const a=audio();lastRunLen=a.length;const v0=S+':'+V;
+  try{
+    if(a.length<SR*0.5){if(final)check('',[],true);return}
+    const long=a.length>SR*29,opt={language:'arabic',task:'transcribe'};if(long){opt.chunk_length_s=30;opt.stride_length_s=5}
+    let out;try{out=await asr(a,opt)}catch(e){out=await asr(a,long?{chunk_length_s:30,stride_length_s:5}:{})}
+    if(v0!==S+':'+V)return;
+    const t=(out&&out.text||'').trim();
+    if(final)check(t,[...sk(mq(t))],true);else if(!finalPending)check(t,[...sk(mq(t))],false);
+  }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
+  finally{busy=false;if(finalPending&&!final&&!done)run(true)}
+}
+function stopSession(){closeMic();setMic(false)}
+$('#mic').addEventListener('click',async()=>{
+  if(listening){if(capturing)endCapture();stopSession();return}
+  if(asrErr){setStatus('Le modèle de reconnaissance n\'a pas pu se charger.');return}
+  setMic(true);
+  try{await openMic()}catch(e){setMic(false);setStatus('Micro refusé ou indisponible. Autorisez le micro pour Tartil dans les réglages Android.');return}
+  if(done)load(S,V);
+  capture();
 });
 
 /* ---------- événements ---------- */
@@ -263,7 +320,7 @@ document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.c
   $('#practice').style.display=mode==='prog'?'none':'block';$('#progress').style.display=mode==='prog'?'block':'none';if(mode==='prog')renderProgress();else{if(mode==='reciter')queue=null;renderVerse()}});
 $('#surahs').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){queue=null;load(+b.dataset.s,0)}});
 $('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;load(S,+e.target.value)}});
-$('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),[...sk(mq(t))])});
+$('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),[...sk(mq(t))],false)});
 $('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
 $('#restart').onclick=()=>load(S,V);
 $('#hint').onclick=()=>{const k=words.findIndex((w,i)=>!stat(i)&&!hinted.has(i));if(k>=0){hinted.add(k);renderVerse()}};
@@ -279,24 +336,11 @@ $('#verse').textContent='Chargement du texte…';
 fetch('quran.json').then(r=>r.json()).then(d=>{Q=d;load(0,0)}).catch(()=>{$('#verse').textContent='Le texte n\'a pas pu être chargé.'});
 
 function flush(){}
-(async()=>{
-  const C=window.capacitorExports;
-  const SR=C&&window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform()?C.registerPlugin('SpeechRecognition'):null;
-  let ok=false;try{ok=SR&&(await SR.available()).available}catch(e){}
-  if(!ok){$('#mic').disabled=true;$('#note').insertAdjacentHTML('afterbegin','<b>Reconnaissance vocale indisponible sur ce téléphone</b> : installez ou mettez à jour l\'application « Google », ou utilisez la zone de saisie avec le micro du clavier. ');return}
-  let want=false,partCb=()=>{},finCb=()=>{},stateCb=()=>{},restartT=null;
-  const run=()=>SR.start({language:'ar-SA',maxResults:1,partialResults:true,popup:false}).catch(()=>{if(want){clearTimeout(restartT);restartT=setTimeout(run,600)}});
-  SR.addListener('partialResults',d=>{const t=d&&d.matches&&d.matches[0];if(t)partCb({text:t})});
-  SR.addListener('listeningState',d=>{if(d.status==='stopped'){finCb({text:''});if(want){clearTimeout(restartT);restartT=setTimeout(run,250)}else stateCb({state:'idle'})}});
-  dict={
-    start:async()=>{let p=await SR.checkPermissions();if(p.speechRecognition!=='granted')p=await SR.requestPermissions();if(p.speechRecognition!=='granted')throw{code:'not_granted'};want=true;run()},
-    stop:async()=>{want=false;clearTimeout(restartT);try{await SR.stop()}catch(e){}},
-    onPartial:f=>{partCb=f},onFinal:f=>{finCb=f},onState:f=>{stateCb=f}
-  };
-  dict.onPartial(({text})=>{part=text||'';onSpeech()});
-  dict.onFinal(()=>{fin+=' '+part;part='';onSpeech()});
-  dict.onState(({state})=>{if(state==='idle'&&listening)setMic(false)});
-})();
+let modelReady;const waitModel=new Promise(r=>modelReady=r);
+window.addEventListener('asr-progress',e=>{if(!asr&&!listening)setStatus(`Chargement du modèle de reconnaissance… ${e.detail}%`)});
+window.addEventListener('asr-ready',e=>{asr=e.detail;modelReady();if(!listening&&!done)setStatus('Modèle prêt. Appuyez sur le micro et récitez le verset.')});
+window.addEventListener('asr-error',e=>{asrErr=e.detail;setStatus('Le modèle de reconnaissance n\'a pas pu se charger : '+esc(String(e.detail).slice(0,120)))});
+if(window.__asr)window.dispatchEvent(new CustomEvent('asr-ready',{detail:window.__asr}));
 }
 </script>
 </body>
