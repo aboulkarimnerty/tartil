@@ -425,12 +425,10 @@ function follow(final){
     $('#heard').innerHTML=heard.length?`Entendu : <span class="ar">${esc(heard.join(' ').slice(-160))}</span>`:'';
     if(!heard.length){if(final&&!done&&res)endVerse(res.score||0,true,true);else if(final)stopSession();return null}
     const ref=refWords();const C=ref?ref.words:words.map(w=>w.d);
-    const r=window.__tq.TQ.judgeAttempt(C,heard);
-    const lastE=r.words.find(w=>w.expectedIndex===C.length-1&&(w.operation==='match'||w.operation==='substitution')&&(w.judgment!=='apparent-error'||r.attempted>=0.6*C.length));
-    const quiet=recLen/SR*1000-lastVoice;
-    if(lastE&&(lastE.recognizedIndex<heard.length-1||quiet>900||final)){
-      const used=heard.slice(0,lastE.recognizedIndex+1);
-      return{fast:judgeHeard(used,true),next:idx[lastE.recognizedIndex]+1,final};   // les mots suivants appartiennent au verset suivant
+    const endAt=verseEnd(C,heard),quiet=recLen/SR*1000-lastVoice;
+    if(endAt>=0&&(endAt<heard.length-1||quiet>900||final)){
+      const used=heard.slice(0,endAt+1);
+      return{fast:judgeHeard(used,true),next:idx[endAt]+1,final};   // les mots suivants appartiennent au verset suivant
     }
     if(final)return{fast:judgeHeard(heard,true),next:sess.length,final};
     const j=judgeHeard(heard,false);res=j;renderVerse();
@@ -452,6 +450,19 @@ async function closeVerse(c){
   vStart=c.next;vStartSample=vStart<sess.length?sessT[vStart]:Math.max(0,recLen-SR);
   c.more=endVerse(j.score,c.final&&vStart>=sess.length,false);
 }
+/* fin du verset dans ce qui a été entendu : 1re fois que le dernier mot est dit (après ≥ 60 % du verset),
+   ou juste avant le début du verset suivant ; -1 si le verset n'est pas fini */
+function verseEnd(C,heard){
+  const TQ=window.__tq.TQ,last=C.length-1,good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
+  const covered=k=>TQ.judgeAttempt(C,heard.slice(0,k)).attempted>=Math.max(1,0.6*C.length);
+  for(let i=0;i<heard.length;i++)if(good(C[last],heard[i])&&covered(i+1)){const r=TQ.judgeAttempt(C,heard.slice(0,i+1));const le=r.words.find(w=>w.expectedIndex===last);if(le&&le.recognizedIndex===i)return i}
+  // début du verset suivant reconnu (ses 2 premiers mots) : le verset en cours s'arrête juste avant
+  const nk=nextKey(),nr=nk&&window.__tq.ref(nk);
+  if(nr&&nr.words.length){const n0=nr.words[0],n1=nr.words[1];
+    for(let j=1;j<heard.length;j++)if(good(n0,heard[j])&&(!n1||(heard[j+1]&&good(n1,heard[j+1])))&&covered(j))return j-1}
+  return -1;
+}
+function nextKey(){if(queue){const q=queue[qi+1];return q?Q[q[0]].id+':'+(q[1]+1):null}let s2=S,v2=V+1;if(v2>=Q[s2].v.length){if(s2>=Q.length-1)return null;s2++;v2=0}return Q[s2].id+':'+(v2+1)}
 /* clôt le verset en cours ; renvoie true si l'écoute continue sur le verset suivant */
 function endVerse(score,stopping,quietEnd){
   if(done)return false;done=true;record(score);
