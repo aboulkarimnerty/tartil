@@ -275,7 +275,7 @@ function judgeHeard(heard,final,extra){
     // 2e vérification : ressemblance du son avec chaque mot attendu (alignement forcé)
     if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
     // 3e avis : le deuxième modèle ; un mot n'est faux que si les deux modèles sont d'accord
-    if(extra.w2){extra.w2.forEach((x,i)=>{if(x==='ok'&&cs[i]!=='ok'){cs[i]='ok';info.saved=(info.saved||0)+1}})}
+    if(extra.w2){extra.w2.forEach((x,i)=>{const c=extra.conf?extra.conf[i]:null;if(x==='ok'&&(cs[i]==='unc'||cs[i]==='bad')&&(c==null||c>=.3)){cs[i]='ok';info.saved=(info.saved||0)+1}})}
   }
   const st=words.link.map(ix=>ix.reduce((a,i)=>RANK[cs[i]]>RANK[a]?cs[i]:a,''));
   words.link.forEach((ix,k)=>{if(ix.some(i=>cs[i]==='')&&ix.some(i=>cs[i]==='ok')&&!final)st[k]=''});
@@ -348,6 +348,7 @@ async function check(raw,final,extra){
       if(done)return;
       j=judgeHeard(heard,true,extra);
     }
+    window.__dbg={tilawi:raw,whisper:extra.wt||null,conf:extra.conf&&extra.conf.map(x=>+x.toFixed(2)),cs:j.cs,ms:extra.ms};
     res=j;renderVerse();finish(j.score,true);return;
   }
   const j=judgeHeard(heard,final);res=j;renderVerse();

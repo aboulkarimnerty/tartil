@@ -35,6 +35,8 @@ async function scenario(verseIndex, label) {
   const status = await page.$eval('#status', e => e.textContent);
   const heard = await page.$eval('#heard', e => e.textContent);
   const cls = await page.$$eval('#verse .w', ws => ws.map(w => w.className.replace('w ', '').trim() || '-').join(' '));
+  const dbg = await page.evaluate(() => JSON.stringify(window.__dbg));
+  console.log(`[${label}] détails : ${dbg}`);
   console.log(`[${label}] niveau ${lvl} · analyse ${Date.now() - t0} ms\n  Statut : ${status}\n  ${heard}\n  Mots : ${cls}`);
   return parseInt((status.match(/(\d+) %/) || [0, -1])[1]);
 }
