@@ -239,11 +239,13 @@ function linkWords(D,C){
   let prev=0;return L.map(s=>{if(!s.size)s.add(prev);prev=Math.max(...s);return[...s]});
 }
 const RANK={'':0,ok:1,unc:2,bad:3,miss:4};
+function lev(a,b){const m=b.length;let p=[...Array(m+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[m]}
 /* statut de chaque mot de référence d'après une transcription */
 function cleanStatuses(C,heard,final){
   const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>''),fz=C.map(()=>false);
-  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct'&&sk(w.observed||'')!==sk(w.expected||''))fz[i]=true;
+  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||'');if(lev(a,b)>(b.length>=4?1:0))fz[i]=true}
     cs[i]=w.operation==='unattempted'?(final?'miss':''):w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad'}
+  fz.forEach((f,i)=>{if(f)cs[i]='bad'});
   return{cs,ins:r.insertions,fz};
 }
 function refWords(){const T=window.__tq,key=Q[S].id+':'+(V+1);return T&&T.ref(key)}
@@ -255,7 +257,7 @@ function judgeHeard(heard,final,extra){
   const{cs,ins,fz}=cleanStatuses(C,heard,final);const info={};
   if(final&&extra){
     // 2e vérification : ressemblance du son avec chaque mot attendu (alignement forcé)
-    if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if(x==='ok'&&fz[i]&&c<.05){cs[i]='bad';return}if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
+    if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
     // 3e avis : le deuxième modèle ; un mot n'est faux que si les deux modèles sont d'accord
     if(extra.w2){extra.w2.forEach((x,i)=>{const c=extra.conf?extra.conf[i]:null;if(x==='ok'&&(cs[i]==='unc'||cs[i]==='bad')&&(c==null||c>=.3)){cs[i]='ok';info.saved=(info.saved||0)+1}})}
   }
@@ -343,7 +345,7 @@ function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b
 
 /* enregistrement 16 kHz + détection de fin de récitation */
 const SR=16000;
-let lp1=null,lp2=null,itext='',ipos=0,sm=0,peakV=0,vAvg=0,vN=0,hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
+let rawChunks=[],rawRate=48000,lp1=null,lp2=null,itext='',ipos=0,sm=0,peakV=0,vAvg=0,vN=0,hp=null,gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
 function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
 function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
 const WORKLET=`class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(4096);this.n=0}}}return true}}registerProcessor('rec',R)`;
@@ -351,7 +353,7 @@ function onChunk(raw){
   let s=0;for(let i=0;i<raw.length;i++)s+=raw[i]*raw[i];const rms=Math.sqrt(s/raw.length);
   gotAudio=true;lvlTarget=rms;
   if(!capturing)return;
-  const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
+  rawChunks.push(raw);const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
   const now=recLen/SR*1000; // horloge = son enregistré (insensible aux ralentissements du téléphone)
   sm=sm*0.6+rms*0.4;
   // bruit de fond = moments les plus calmes (descend vite, remonte lentement)
@@ -383,7 +385,7 @@ async function openMic(){
 }
 function closeMic(){capturing=false;clearInterval(tick);lvlTarget=0;try{proc&&proc.disconnect();[hp,lp1,lp2].forEach(n=>n&&n.disconnect());src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 function capture(){
-  chunks=[];recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;itext='';ipos=0;finalPending=false;capturing=true;
+  chunks=[];rawChunks=[];rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;itext='';ipos=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
   clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*2.5)run(false)},300);
 }
@@ -397,7 +399,8 @@ async function run(final){
   try{
     if(a.length<SR*0.5){if(final)check('',true);return}
     if(final){
-      const an=trim(prep(a));showReplay(an);
+      const hq=await hqAudio();
+      const an=trim(prep(hq||a));showReplay(an);
       const t0=performance.now(),out=await asr(an);
       if(v0!==S+':'+V)return;
       await check((out&&out.text||'').trim(),true,{lp:out.lp,audio:an,ms:Math.round(performance.now()-t0)});
@@ -411,6 +414,14 @@ async function run(final){
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final&&!done)run(true)}
 }
+/* conversion de qualité vers 16 kHz par le moteur audio du téléphone (analyse finale) */
+async function hqAudio(){try{
+  const n=rawChunks.reduce((x,c)=>x+c.length,0);if(!n||rawRate===SR)return null;
+  const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;const out=Math.ceil(n*SR/rawRate);
+  const oc=new OAC(1,out,SR),buf=oc.createBuffer(1,n,rawRate),ch=buf.getChannelData(0);let p=0;for(const c of rawChunks){ch.set(c,p);p+=c.length}
+  const src=oc.createBufferSource();src.buffer=buf;src.connect(oc.destination);src.start();
+  const r=await oc.startRendering();return new Float32Array(r.getChannelData(0));
+}catch(e){console.warn('conversion simple',e);return null}}
 /* volume : la voix est ramenée à un niveau régulier (sans écrêter) */
 function prep(a){const F=320,n=Math.floor(a.length/F);if(n<5)return a;const r=[];for(let i=0;i<n;i++){let s=0;for(let j=i*F;j<(i+1)*F;j++)s+=a[j]*a[j];r.push(Math.sqrt(s/F))}
   r.sort((x,y)=>x-y);const lvl=r[Math.floor(n*.9)];const g=lvl>1e-4?Math.min(30,Math.max(.5,.1/lvl)):1;
