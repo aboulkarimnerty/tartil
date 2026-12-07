@@ -92,6 +92,14 @@ jobs:
           cp node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm www/lib/
           cp node_modules/@capacitor/core/dist/capacitor.js www/
 
+      - name: Tester l'application dans Chrome avec un micro simulé
+        run: |
+          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -ar 48000 -ac 1 sample.wav; fi
+          npm install --no-save playwright@1.49.1 --onnxruntime-node-install-cuda=skip
+          node test/e2e.mjs "$PWD/sample.wav"
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
       # 3. Application Android
       - uses: actions/setup-java@v5
         with:

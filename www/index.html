@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 8</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -93,6 +93,8 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 @keyframes pulse{50%{box-shadow:0 0 0 10px color-mix(in srgb,var(--bad) 25%,transparent)}}
 .mic:disabled{opacity:.45;cursor:not-allowed;animation:none}
 .status{font-size:15px}
+.lvl{height:8px;border-radius:4px;background:var(--mask);overflow:hidden;margin-bottom:6px}
+.lvl i{display:block;height:100%;width:0;background:var(--ok);transition:width .1s}
 .status b{font-size:20px}
 .heard{font-size:14px;color:var(--mute);margin-top:4px;min-height:1.4em;overflow-wrap:anywhere}
 .heard .ar{font-size:18px}
@@ -110,7 +112,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 </style>
   <div class="ctl">
     <button class="mic" id="mic" aria-label="Commencer la récitation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div></div>
+    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div></div>
     <div class="nav"><button id="prev" aria-label="Verset précédent">→ Préc.</button><button id="next" aria-label="Verset suivant">Suiv. ←</button></div>
   </div>
   <div class="kbd">
@@ -267,17 +269,19 @@ function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b
 
 /* enregistrement 16 kHz + détection de fin de récitation */
 const SR=16000;
-let stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
+let gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,capturing=false,heardVoice=false,lastVoice=0,capStart=0,noise=0.004,busy=false,lastRunLen=0,tick=null,finalPending=false;
 function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
 function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
 async function openMic(){
   stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  try{actx=new AudioContext({sampleRate:SR})}catch(e){actx=new AudioContext()}
+  if(!actx||actx.state==='closed')actx=new (window.AudioContext||window.webkitAudioContext)();
+  try{await actx.resume()}catch(e){}
   src=actx.createMediaStreamSource(stream);proc=actx.createScriptProcessor(4096,1,1);
   proc.onaudioprocess=e=>{
+    const raw=e.inputBuffer.getChannelData(0);let s=0;for(let i=0;i<raw.length;i++)s+=raw[i]*raw[i];const rms=Math.sqrt(s/raw.length),now=performance.now();
+    gotAudio=true;$('#lvl').style.width=Math.min(100,rms*600)+'%';
     if(!capturing)return;
-    const d=resample(e.inputBuffer.getChannelData(0),actx.sampleRate);chunks.push(d);recLen+=d.length;
-    let s=0;for(let i=0;i<d.length;i++)s+=d[i]*d[i];const rms=Math.sqrt(s/d.length),now=performance.now();
+    const d=resample(raw,actx.sampleRate);chunks.push(d);recLen+=d.length;
     if(now-capStart<600){noise=Math.max(0.002,(noise+rms)/2);return}
     if(rms>Math.max(0.012,noise*3.5)){heardVoice=true;lastVoice=now}
     if($('#autostop').checked&&heardVoice&&now-lastVoice>2200)endCapture();
@@ -285,7 +289,7 @@ async function openMic(){
   };
   src.connect(proc);proc.connect(actx.destination);
 }
-function closeMic(){capturing=false;clearInterval(tick);try{proc&&proc.disconnect();src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
+function closeMic(){capturing=false;clearInterval(tick);$('#lvl').style.width='0';try{proc&&proc.disconnect();src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 function capture(){
   chunks=[];recLen=0;heardVoice=false;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
@@ -309,10 +313,12 @@ function stopSession(){closeMic();setMic(false)}
 $('#mic').addEventListener('click',async()=>{
   if(listening){if(capturing)endCapture();stopSession();return}
   if(asrErr){setStatus('Le modèle de reconnaissance n\'a pas pu se charger.');return}
-  setMic(true);
+  setMic(true);gotAudio=false;
+  try{actx=new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
   try{await openMic()}catch(e){setMic(false);setStatus('Micro refusé ou indisponible. Autorisez le micro pour Tartil dans les réglages Android.');return}
   if(done)load(S,V);
   capture();
+  setTimeout(()=>{if(listening&&!gotAudio)setStatus('Le micro ne transmet aucun son. Arrêtez puis rappuyez sur le micro ; si ça continue, fermez complètement Tartil et rouvrez-la.')},3000);
 });
 
 /* ---------- événements ---------- */
