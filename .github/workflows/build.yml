@@ -33,7 +33,7 @@ jobs:
         run: |
           git clone --depth 1 --branch 3.8.1 https://github.com/huggingface/transformers.js tjs
           cd tjs
-          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/requirements.txt
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1" -r scripts/requirements.txt
           python -m scripts.convert --quantize --modes q8 --model_id tarteel-ai/whisper-base-ar-quran
           ls -la models/tarteel-ai/whisper-base-ar-quran models/tarteel-ai/whisper-base-ar-quran/onnx
           mkdir -p ../model-out/tarteel/onnx
