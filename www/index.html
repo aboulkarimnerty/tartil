@@ -330,7 +330,7 @@ async function check(raw,final,extra){
       if(done)return;
       j=judgeHeard(heard,true,extra);
     }
-    window.__dbg={tilawi:raw,whisper:extra.wt||null,conf:extra.conf&&extra.conf.map(x=>+x.toFixed(2)),cs:j.cs,ms:extra.ms};
+    window.__dbg={tilawi:raw,conf:extra.conf&&extra.conf.map(x=>+x.toFixed(2)),cs:j.cs,ms:extra.ms,sec:extra.audio&&+(extra.audio.length/SR).toFixed(1),lp:extra.lp&&(()=>{const{data,T,V}=extra.lp,b=[];for(let f=0;f<T;f++){let m=0;for(let v=1;v<V;v++)if(data[f*V+v]>data[f*V+m])m=v;if(m!==V-1&&b[b.length-1]!==m)b.push(m)}return T+'x'+V+':'+b.join(',')})(),ref:(()=>{const r=refWords();return r&&r.ids&&(r.ids.join(',')+' fins '+r.ends)})()};
     res=j;renderVerse();finish(j.score,true);return;
   }
   const j=judgeHeard(heard,final);res=j;renderVerse();
