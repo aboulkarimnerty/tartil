@@ -405,8 +405,9 @@ async function run(final){
     // mode continu : on transcrit les nouvelles secondes (avec 2 s de recouvrement) et on les ajoute au fil de la séance
     const end=recLen,st=Math.max(0,ipos-SR*2);
     if(end-st>SR*0.4){
-      const seg=prep(await hqRange(st,end));
-      if(!window.__tq||window.__tq.TQ.detectSpeech(seg)){          // pas d'analyse sur du silence (évite les « لا »)
+      const raw16=await hqRange(st,end),seg=prep(raw16);
+      const vth=Math.max(0.006,noise*3,vAvg*0.2);
+      if(!window.__tq||window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:vth,minVoicedMs:250})){          // pas d'analyse sur du silence (évite les « لا »)
         const out=await asr(seg),txt=(out.text||'').trim();
         if(txt){const merged=window.__tq?window.__tq.stitch([sess.join(' '),txt]):(sess.join(' ')+' '+txt);
           const all=merged.split(/\s+/).filter(Boolean),add=all.slice(sess.length);sess=sess.concat(add);sessT=sessT.concat(add.map(()=>st))}
@@ -478,7 +479,7 @@ async function hqRange(s16,e16){
 }
 /* volume : la voix est ramenée à un niveau régulier (sans écrêter) */
 function prep(a){const F=320,n=Math.floor(a.length/F);if(n<5)return a;const r=[];for(let i=0;i<n;i++){let s=0;for(let j=i*F;j<(i+1)*F;j++)s+=a[j]*a[j];r.push(Math.sqrt(s/F))}
-  r.sort((x,y)=>x-y);const lvl=r[Math.floor(n*.9)];const g=lvl>1e-4?Math.min(30,Math.max(.5,.1/lvl)):1;
+  r.sort((x,y)=>x-y);const lvl=r[Math.floor(n*.9)];const g=lvl<0.004?1:Math.min(20,Math.max(.5,.1/lvl));
   const o=new Float32Array(a.length);for(let i=0;i<a.length;i++){const v=a[i]*g;o[i]=v>.8||v<-.8?Math.tanh(v):v}return o}
 /* enlève les silences au début et à la fin (garde 0,3 s de marge) */
 function trim(a){const F=320,n=Math.floor(a.length/F);if(n<10)return a;const r=new Float32Array(n);

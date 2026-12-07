@@ -24,8 +24,8 @@ await page.click('#mic');
 const seen = [];
 for (let i = 0; i < 60; i++) {
   await page.waitForTimeout(500);
-  const st = await page.evaluate(() => ({ v: document.querySelector('#vnum').textContent, s: document.querySelector('#status').textContent, on: document.querySelector('#mic').classList.contains('on') }));
-  const line = `verset ${st.v} · ${st.s}`;
+  const st = await page.evaluate(() => ({ v: document.querySelector('#vnum').textContent, s: document.querySelector('#status').textContent, h: document.querySelector('#heard').textContent, on: document.querySelector('#mic').classList.contains('on') }));
+  const line = `verset ${st.v} · ${st.s} · ${st.h}`;
   if (seen[seen.length - 1] !== line) { seen.push(line); console.log(`[${(i / 2).toFixed(1)} s] ${line}`); }
   if (!st.on && i > 4) break;
 }
