@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 9</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 10</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -99,6 +99,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .status b{font-size:20px}
 .heard{font-size:14px;color:var(--mute);margin-top:4px;min-height:1.4em;overflow-wrap:anywhere}
 .heard .ar{font-size:18px}
+.replay{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;color:var(--mute);margin-top:6px}.replay audio{height:36px;max-width:100%}
 .nav{display:flex;gap:8px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .row button.good{background:var(--ok);color:#fff;border-color:transparent}
@@ -113,7 +114,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 </style>
   <div class="ctl">
     <button class="mic" id="mic" aria-label="Commencer la récitation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div></div>
+    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div><div id="replayBox" class="replay" hidden><span>Réécouter mon enregistrement :</span> <audio id="replay" controls preload="auto"></audio></div></div>
     <div class="nav"><button id="prev" aria-label="Verset précédent">→ Préc.</button><button id="next" aria-label="Verset suivant">Suiv. ←</button></div>
   </div>
   <div class="kbd">
@@ -316,7 +317,7 @@ let gotAudio=false,stream=null,actx=null,proc=null,src=null,chunks=[],recLen=0,c
 function resample(d,from){if(from===SR)return new Float32Array(d);const r=from/SR,n=Math.floor(d.length/r),o=new Float32Array(n);for(let i=0;i<n;i++){const x=i*r,a=Math.floor(x),f=x-a;o[i]=d[a]*(1-f)+(d[a+1]||0)*f}return o}
 function audio(){const o=new Float32Array(recLen);let p=0;for(const c of chunks){o.set(c,p);p+=c.length}return o}
 async function openMic(){
-  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false,voiceIsolation:false}});
   if(!actx||actx.state==='closed')actx=new (window.AudioContext||window.webkitAudioContext)();
   try{await actx.resume()}catch(e){}
   src=actx.createMediaStreamSource(stream);proc=actx.createScriptProcessor(4096,1,1);
@@ -338,13 +339,18 @@ function capture(){
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
   clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*1.2&&recLen<SR*30)run(false)},400);
 }
-function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
+function wav(a){const b=new ArrayBuffer(44+a.length*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');d.setUint32(4,36+a.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,SR,true);d.setUint32(28,SR*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,a.length*2,true);for(let i=0;i<a.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,a[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
+let lastUrl=null;
+function showReplay(){const a=audio();if(a.length<SR*0.3)return;if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(wav(a));const el=$('#replay');el.src=lastUrl;$('#replayBox').hidden=false}
+function endCapture(){if(!capturing)return;showReplay();capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
 async function run(final){
   if(!asr){if(final){setStatus('Le modèle se charge encore… analyse dès qu\'il est prêt.');waitModel.then(()=>run(true))}return}
   busy=true;const a=audio();lastRunLen=a.length;const v0=S+':'+V;
   try{
     if(a.length<SR*0.5){if(final)check('',true);return}
-    const out={text:await asr(a)};
+    let pk=0;for(let i=0;i<a.length;i++){const v=Math.abs(a[i]);if(v>pk)pk=v}
+    const g=pk>0.001&&pk<0.5?0.5/pk:1;const an=g===1?a:a.map(v=>v*g);
+    const out={text:await asr(an)};
     if(v0!==S+':'+V)return;
     const t=(out&&out.text||'').trim();
     if(final)check(t,true);else if(!finalPending)check(t,false);
