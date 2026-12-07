@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 8</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3 · version 9</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -69,6 +69,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .verse{position:relative;z-index:1;font-size:clamp(28px,5.2vw,42px);line-height:2.15;text-align:center;margin:14px 0 6px;min-height:2.2em;word-spacing:.08em}
 .w{border-radius:6px;padding:0 .06em;transition:color .25s,background .25s}
 .w.ok{color:var(--ok)}.w.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.w.unc{color:var(--gold);text-decoration:underline dotted var(--gold) 2px;text-underline-offset:.35em}
 .w.miss{color:var(--miss);text-decoration:underline wavy var(--miss) 1px;text-underline-offset:.35em}
 .w.next{box-shadow:inset 0 -3px 0 var(--gold)}
 .w.hid{color:transparent;background:var(--mask);user-select:none}
@@ -82,7 +83,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
   <section class="page" aria-live="polite">
     <div class="ph"><span><b id="sname"></b> · verset <b id="vnum"></b> / <span id="vtot"></span></span><span id="vstate"></span></div>
     <p class="verse ar" id="verse"></p>
-    <div class="legend"><span><i style="background:var(--ok)"></i>juste</span><span><i style="background:var(--bad)"></i>erreur</span><span><i style="background:var(--miss)"></i>oublié</span><span><i style="background:var(--gold)"></i>mot attendu</span></div>
+    <div class="legend"><span><i style="background:var(--ok)"></i>juste</span><span><i style="background:var(--bad)"></i>erreur</span><span><i style="background:var(--miss)"></i>oublié</span><span><i style="background:var(--gold);opacity:.6"></i>incertain</span><span><i style="background:var(--gold)"></i>mot attendu</span></div>
   </section>
 
 <style>
@@ -130,7 +131,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
     <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique en fin de verset</label>
   </div>
-  <p class="note" id="note">La reconnaissance utilise le modèle libre de Tarteel entraîné sur la récitation du Coran ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
+  <p class="note" id="note">La reconnaissance utilise le modèle libre Tilawi (FastConformer), entraîné sur la récitation du Coran, et sa correction mot par mot ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
 </main>
 
 <style>
@@ -159,14 +160,31 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
   <div id="surList"></div>
 </section>
 
+<script src="lib/ort.wasm.min.js"></script>
 <script type="module">
-import {pipeline,env} from './lib/transformers.min.js';
+import * as TQ from './lib/tilawi-quran-asr.js';
+const prog=d=>window.dispatchEvent(new CustomEvent('asr-progress',{detail:d}));
 try{
-  env.allowRemoteModels=false;env.allowLocalModels=true;env.localModelPath=new URL('models/',location.href).href;
-  env.backends.onnx.wasm.wasmPaths=new URL('lib/',location.href).href;env.backends.onnx.wasm.numThreads=1;
-  const files={};
-  const p=await pipeline('automatic-speech-recognition','tarteel',{dtype:'q8',device:'wasm',progress_callback:x=>{if(x.status==='progress'&&x.total){files[x.file]=[x.loaded,x.total];let a=0,b=0;for(const[l,t]of Object.values(files)){a+=l;b+=t}window.dispatchEvent(new CustomEvent('asr-progress',{detail:Math.round(a/b*100)}))}}});
-  window.__asr=p;window.dispatchEvent(new CustomEvent('asr-ready',{detail:p}));
+  ort.env.wasm.wasmPaths=new URL('lib/',location.href).href;ort.env.wasm.numThreads=1;
+  const [vocab,verses]=await Promise.all([fetch('models/tilawi/vocab.json').then(r=>r.json()),fetch('models/tilawi/verses.json').then(r=>r.json())]);
+  const r=await fetch('models/tilawi/model.onnx');const total=+r.headers.get('Content-Length')||88e6;const rd=r.body.getReader();const parts=[];let got=0,last=-1;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;const pc=Math.min(99,Math.round(got/total*100));if(pc!==last){last=pc;prog(pc)}}
+  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
+  const sess=await ort.InferenceSession.create(buf,{executionProviders:['wasm']});
+  let dec=null;
+  const win=async a=>{
+    const feeds={};const[n0,n1]=sess.inputNames;
+    feeds[n0]=new ort.Tensor('float32',a,[1,a.length]);if(n1)feeds[n1]=new ort.Tensor('int64',BigInt64Array.from([BigInt(a.length)]),[1]);
+    const out=await sess.run(feeds);const t=Object.values(out).find(x=>x.dims.length===3);
+    const[,T,V]=t.dims;if(!dec)dec=new TQ.TextCTCDecoder(vocab,V-1);
+    return dec.decode(t.data,T,V).text;
+  };
+  const asr=async a=>{
+    const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a);
+    const texts=[];for(let s=0;s<a.length;s+=H){texts.push(await win(a.subarray(s,Math.min(a.length,s+W))));if(s+W>=a.length)break}
+    return TQ.stitchTranscripts(texts);
+  };
+  window.__tq={TQ,verses};window.__asr=asr;window.dispatchEvent(new CustomEvent('asr-ready',{detail:asr}));
 }catch(e){console.error(e);window.dispatchEvent(new CustomEvent('asr-error',{detail:e&&e.message||e}))}
 </script>
 <script>
@@ -199,7 +217,33 @@ function align(ws,spoken){
   const r=ws.map((w,k)=>w.k.length?h[k]/w.k.length:1);
   return{r,reach:bj?own[bj-1]:-1};
 }
-function stat(k){if(!res||k>res.reach)return'';const r=res.r[k],n=words[k].k.length;return r>=(n<=3?1:.8)?'ok':r>=.3?'bad':'miss'}
+function stat(k){return res&&res.st?res.st[k]||'':''}
+/* lien mots affichés (uthmani) <-> mots du texte de référence du modèle */
+function linkWords(D,C){
+  const a=[],oa=[],b=[],ob=[];D.forEach((w,i)=>{for(const c of w.k){a.push(c);oa.push(i)}});C.forEach((w,i)=>{for(const c of sk(w)){b.push(c);ob.push(i)}});
+  const n=a.length,m=b.length,W=m+1,M=new Uint16Array((n+1)*W);for(let i=0;i<=n;i++)M[i*W]=i;for(let j=0;j<=m;j++)M[j]=j;
+  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)M[i*W+j]=Math.min(M[(i-1)*W+j-1]+(a[i-1]===b[j-1]?0:1),M[(i-1)*W+j]+1,M[i*W+j-1]+1);
+  const L=D.map(()=>new Set());let i=n,j=m;
+  while(i>0&&j>0){if(M[i*W+j]===M[(i-1)*W+j-1]+(a[i-1]===b[j-1]?0:1)){L[oa[i-1]].add(ob[j-1]);i--;j--}else if(M[i*W+j]===M[(i-1)*W+j]+1)i--;else j--}
+  let prev=0;return L.map(s=>{if(!s.size)s.add(prev);prev=Math.max(...s);return[...s]});
+}
+const RANK={'':0,ok:1,unc:2,bad:3,miss:4};
+function judgeHeard(heard,final){
+  const T=window.__tq,key=Q[S].id+':'+(V+1),ref=T&&T.verses[key];
+  const C=ref?ref.split(/\s+/).filter(Boolean):words.map(w=>w.d);
+  if(!words.map)return null;
+  if(!words.link||words.link.key!==key){words.link=linkWords(words,C);words.link.key=key}
+  let r;
+  if(T)r=T.TQ.judgeAttempt(C,heard);
+  else{const a=align(words,[...sk(heard.join(''))]);return{st:words.map((w,k)=>k>a.reach?(final?'miss':''):a.r[k]>=.8?'ok':a.r[k]>=.3?'bad':'miss'),score:a.r.filter(x=>x>=.8).length/words.length}}
+  const cs=C.map(()=>'');
+  for(const w of r.words){if(w.expectedIndex==null)continue;const i=w.expectedIndex;
+    cs[i]=w.operation==='unattempted'?(final?'miss':''):w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad'}
+  const st=words.link.map(ix=>ix.reduce((a,i)=>RANK[cs[i]]>RANK[a]?cs[i]:a,'')).map((x,k,arr)=>x);
+  // un mot affiché n'est "juste" que si tous ses morceaux le sont
+  words.link.forEach((ix,k)=>{if(ix.some(i=>cs[i]==='')&&ix.some(i=>cs[i]==='ok')&&!final)st[k]=''});
+  return{st,score:(r.overallPercent??0)/100,ins:r.insertions};
+}
 
 /* ---------- affichage ---------- */
 function renderSurahs(){$('#surahs').innerHTML=Q.map((s,i)=>`<button class="chip" data-s="${i}" aria-pressed="${i===S}">${s.id}. ${esc(s.fr)}<span class="ar">${esc(s.name)}</span></button>`).join('')+`<select id="vsel" aria-label="Choisir le verset">${Q[S].v.map((_,i)=>`<option value="${i}"${i===V?' selected':''}>Verset ${i+1}</option>`).join('')}</select>`}
@@ -226,7 +270,7 @@ function record(score){
 }
 function finish(score,auto,manual){
   if(done)return;done=true;record(score);
-  const pct=Math.round(score*100),ok=res?res.r.filter((r,k)=>stat(k)==='ok').length:0;
+  const pct=Math.round(score*100),ok=res&&res.st?res.st.filter(x=>x==='ok').length:0;
   setStatus(res&&!manual?`<b>${pct} %</b> — ${ok} mot${ok>1?'s':''} juste${ok>1?'s':''} sur ${words.length}. ${pct>=90?'Très bien !':pct>=60?'Presque : regardez les mots en couleur.':'Reprenez ce verset.'}`:`Noté : ${score>=.9?'je savais':'à revoir'}.`);
   renderVerse();
   if(listening){if(auto&&$('#chain').checked)setTimeout(()=>{if(done&&listening){go(1);capture()}},1800);else stopSession()}
@@ -248,22 +292,21 @@ function renderProgress(){
     const n=s.v.length;return`<div class="sur"><h2><span>${s.id}. ${esc(s.tr)} — ${esc(s.fr)}</span><span class="ar">${esc(s.name)}</span></h2><div class="sub">${a} maîtrisés · ${b} en cours · ${n-a-b} pas encore travaillés · ${n} versets</div><div class="meter"><i style="width:${a/n*100}%;background:var(--ok)"></i><i style="width:${b/n*100}%;background:var(--miss)"></i></div><div class="cells">${cells}</div></div>`}).join('');
 }
 
-/* ---------- micro + modèle Tarteel ---------- */
+/* ---------- micro + modèle Tilawi ---------- */
 let listening=false,offset=0,asr=null,asrErr=null;
 const mq=t=>t.replace(/[أا]لف\s+لام\s+(ميم|را|راء)/g,m=>m.includes('ميم')?'الم':'الر');
 function skelLen(){return 0}
-function check(raw,sp,final){
+function check(raw,final){
   $('#heard').innerHTML=raw?`Entendu : <span class="ar">${esc(raw.slice(-160))}</span>`:'';
   if(done)return;
   if(raw&&!/[؀-ۿ]/.test(raw)){setStatus('Le texte reçu n\'est pas en arabe.');return}
-  if(!sp.length){if(final){res={r:words.map(()=>0),reach:words.length-1};finish(0,false)}else{res=null;renderVerse()}return}
-  res=align(words,sp);
-  if(final)res.reach=words.length-1;
-  renderVerse();
-  const last=words.length-1,okN=()=>res.r.filter((r,k)=>stat(k)==='ok').length;
-  if(final){finish(okN()/words.length,true);return}
-  if(res.reach===last&&stat(last)==='ok'&&!listening)finish(okN()/words.length,true);
-  else{const errs=res.r.filter((r,k)=>k<=res.reach&&stat(k)!=='ok').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…')}
+  const heard=mq(raw).replace(/[ً-ٰٟ]/g,'').split(/\s+/).filter(w=>/[ء-ي]/.test(w));
+  if(!heard.length){if(final){res={st:words.map(()=>'miss')};finish(0,false)}else{res=null;renderVerse()}return}
+  const j=judgeHeard(heard,final);res=j;renderVerse();
+  if(final){finish(j.score,true);return}
+  const last=words.length-1;
+  if(stat(last)==='ok'&&!listening&&j.st.every(x=>x==='ok'))finish(j.score,true);
+  else{const errs=j.st.filter(x=>x==='bad'||x==='miss').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…')}
 }
 function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Arrêter':'Commencer la récitation')}
 
@@ -293,19 +336,18 @@ function closeMic(){capturing=false;clearInterval(tick);$('#lvl').style.width='0
 function capture(){
   chunks=[];recLen=0;heardVoice=false;capStart=performance.now();lastRunLen=0;finalPending=false;capturing=true;
   setStatus(asr?'J\'écoute… récitez le verset.':'J\'écoute… (le modèle finit de se charger)');
-  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*2.5&&recLen<SR*28)run(false)},700);
+  clearInterval(tick);tick=setInterval(()=>{if(capturing&&asr&&!busy&&heardVoice&&recLen-lastRunLen>SR*1.2&&recLen<SR*30)run(false)},400);
 }
 function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);setStatus('Analyse de la récitation…');finalPending=true;if(!busy)run(true)}
 async function run(final){
   if(!asr){if(final){setStatus('Le modèle se charge encore… analyse dès qu\'il est prêt.');waitModel.then(()=>run(true))}return}
   busy=true;const a=audio();lastRunLen=a.length;const v0=S+':'+V;
   try{
-    if(a.length<SR*0.5){if(final)check('',[],true);return}
-    const long=a.length>SR*29,opt={language:'arabic',task:'transcribe'};if(long){opt.chunk_length_s=30;opt.stride_length_s=5}
-    let out;try{out=await asr(a,opt)}catch(e){out=await asr(a,long?{chunk_length_s:30,stride_length_s:5}:{})}
+    if(a.length<SR*0.5){if(final)check('',true);return}
+    const out={text:await asr(a)};
     if(v0!==S+':'+V)return;
     const t=(out&&out.text||'').trim();
-    if(final)check(t,[...sk(mq(t))],true);else if(!finalPending)check(t,[...sk(mq(t))],false);
+    if(final)check(t,true);else if(!finalPending)check(t,false);
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final&&!done)run(true)}
 }
@@ -326,7 +368,7 @@ document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.c
   $('#practice').style.display=mode==='prog'?'none':'block';$('#progress').style.display=mode==='prog'?'block':'none';if(mode==='prog')renderProgress();else{if(mode==='reciter')queue=null;renderVerse()}});
 $('#surahs').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){queue=null;load(+b.dataset.s,0)}});
 $('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;load(S,+e.target.value)}});
-$('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),[...sk(mq(t))],false)});
+$('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),false)});
 $('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
 $('#restart').onclick=()=>load(S,V);
 $('#hint').onclick=()=>{const k=words.findIndex((w,i)=>!stat(i)&&!hinted.has(i));if(k>=0){hinted.add(k);renderVerse()}};

@@ -6,7 +6,7 @@ Application Android pour réciter et mémoriser le Coran (Al-Fatiha, Al-Baqara, 
 - **Mémoriser** : le texte est caché et apparaît au fur et à mesure de la récitation.
 - **Progrès** : versets maîtrisés, en cours, à réviser (révisions espacées 1, 3, 7, 14, 30 jours).
 
-La reconnaissance utilise le modèle libre [tarteel-ai/whisper-base-ar-quran](https://huggingface.co/tarteel-ai/whisper-base-ar-quran) (Apache-2.0), entraîné sur la récitation du Coran. Il est converti en ONNX pendant la construction et tourne entièrement sur le téléphone (transformers.js), sans internet. Il repère les mots oubliés ou faux, mais ne corrige pas les règles fines du tajwid.
+La reconnaissance utilise le modèle libre [Tilawi FastConformer](https://huggingface.co/muhdur/tilawi-fastconformer-quran) (CC-BY-4.0), entraîné sur la récitation du Coran, et la correction mot par mot de [@tilawi/quran-asr](https://github.com/Tilawi/quran-asr) (MIT). Tout tourne sur le téléphone (onnxruntime-web), sans internet. Texte de référence : Tanzil (CC-BY-3.0). La correction repère les mots oubliés, faux ou ajoutés, mais pas les règles fines du tajwid.
 
 ## Obtenir l'APK
 

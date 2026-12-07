@@ -14,59 +14,50 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # 1. Modèle de reconnaissance de la récitation (Tarteel, licence Apache-2.0),
-      #    converti au format ONNX quantifié pour tourner sur le téléphone.
-      - name: Récupérer le modèle déjà converti (cache)
+      # 1. Modèle de reconnaissance de la récitation : Tilawi FastConformer (CC-BY-4.0),
+      #    texte coranique de référence : Tanzil (CC-BY-3.0).
+      - name: Récupérer le modèle Tilawi (cache)
         id: model-cache
         uses: actions/cache/restore@v4
         with:
-          path: model-out
-          key: tarteel-whisper-base-ar-quran-q8-tjs381-v1
+          path: tilawi
+          key: tilawi-fastconformer-quran-v1
 
-      - uses: actions/setup-python@v5
-        if: steps.model-cache.outputs.cache-hit != 'true'
-        with:
-          python-version: '3.11'
-
-      - name: Convertir le modèle Tarteel en ONNX
+      - name: Télécharger le modèle Tilawi et vérifier son empreinte
         if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch 3.8.1 https://github.com/huggingface/transformers.js tjs
-          cd tjs
-          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1" -r scripts/requirements.txt
-          # Le modèle de Tarteel n'a pas tous les fichiers de réglages : on complète avec ceux de whisper-base (même tokenizer).
-          python - <<'PY'
-          import os, shutil
-          from huggingface_hub import snapshot_download
-          t = snapshot_download('tarteel-ai/whisper-base-ar-quran', allow_patterns=['*.json','*.txt','*.bin','*.safetensors'])
-          b = snapshot_download('openai/whisper-base', allow_patterns=['*.json','*.txt'])
-          os.makedirs('tarteel-src', exist_ok=True)
-          for f in os.listdir(t):
-              if f != 'training_args.bin': shutil.copy(os.path.join(t, f), 'tarteel-src')
-          for f in os.listdir(b):
-              if f.endswith(('.json','.txt')) and not os.path.exists(os.path.join('tarteel-src', f)):
-                  shutil.copy(os.path.join(b, f), 'tarteel-src'); print('ajouté depuis whisper-base :', f)
-          print(sorted(os.listdir('tarteel-src')))
-          PY
-          python -m scripts.convert --quantize --modes q8 --model_id tarteel-src --task automatic-speech-recognition-with-past
-          ls -la models/tarteel-src models/tarteel-src/onnx
-          mkdir -p ../model-out/tarteel/onnx
-          cp models/tarteel-src/*.json ../model-out/tarteel/
-          cp models/tarteel-src/onnx/encoder_model_quantized.onnx ../model-out/tarteel/onnx/
-          cp models/tarteel-src/onnx/decoder_model_merged_quantized.onnx ../model-out/tarteel/onnx/
+          mkdir -p tilawi && cd tilawi
+          B=https://huggingface.co/muhdur/tilawi-fastconformer-quran/resolve/main
+          for f in SHA256SUMS fastconformer_full_mixed.onnx vocab.json quran_ctc_tokens.json quran.json; do curl -sfL --retry 3 -o "$f" "$B/$f"; done
+          cat SHA256SUMS
+          grep -E "fastconformer_full_mixed.onnx|vocab.json|quran.json" SHA256SUMS | sha256sum -c -
+          ls -la
 
-      - name: Sauvegarder le modèle converti (cache)
+      - name: Sauvegarder le modèle (cache)
         if: steps.model-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: model-out
-          key: tarteel-whisper-base-ar-quran-q8-tjs381-v1
+          path: tilawi
+          key: tilawi-fastconformer-quran-v1
 
       - name: Placer le modèle dans l'application
         run: |
-          mkdir -p www/models
-          cp -r model-out/tarteel www/models/
-          du -sh www/models/tarteel/*
+          mkdir -p www/models/tilawi
+          cp tilawi/fastconformer_full_mixed.onnx www/models/tilawi/model.onnx
+          cp tilawi/vocab.json www/models/tilawi/vocab.json
+          python3 - <<'PY'
+          import json
+          q = json.load(open('tilawi/quran.json'))
+          rows = q if isinstance(q, list) else (q.get('verses') or list(q.values()))
+          print('exemple :', {k: v for k, v in rows[0].items() if k != 'text_uthmani'})
+          out = {}
+          for r in rows:
+              if int(r['surah']) <= 3:
+                  out[f"{int(r['surah'])}:{int(r['ayah'])}"] = r.get('text_clean') or r['text_uthmani']
+          print(len(out), 'versets ; 1:2 =', out['1:2'], '; 2:21 =', out['2:21'])
+          json.dump(out, open('www/models/tilawi/verses.json', 'w'), ensure_ascii=False)
+          PY
+          du -sh www/models/tilawi/*
 
       # 2. Bibliothèques
       - uses: actions/setup-node@v5
@@ -82,14 +73,16 @@ jobs:
         run: |
           curl -sfL -o sample.mp3 https://everyayah.com/data/Alafasy_128kbps/001002.mp3 || true
           if [ -s sample.mp3 ]; then (command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)) >/dev/null; ffmpeg -loglevel error -y -i sample.mp3 -ar 16000 -ac 1 -f f32le sample.raw; fi
+          npm install --no-save onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
           node test/asr-test.mjs sample.raw
 
-      - name: Copier transformers.js et le moteur ONNX
+      - name: Copier le moteur ONNX et la correction Tilawi
         run: |
           mkdir -p www/lib
-          cp node_modules/@huggingface/transformers/dist/transformers.min.js www/lib/
-          cp node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs www/lib/
-          cp node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm www/lib/
+          cp node_modules/onnxruntime-web/dist/ort.wasm.min.js www/lib/
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm www/lib/
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs www/lib/
+          cp node_modules/@tilawi/quran-asr/dist/index.js www/lib/tilawi-quran-asr.js
           cp node_modules/@capacitor/core/dist/capacitor.js www/
 
       - name: Tester l'application dans Chrome avec un micro simulé
