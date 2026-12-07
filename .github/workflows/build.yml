@@ -18,7 +18,7 @@ jobs:
       #    converti au format ONNX quantifié pour tourner sur le téléphone.
       - name: Récupérer le modèle déjà converti (cache)
         id: model-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: model-out
           key: tarteel-whisper-base-ar-quran-q8-tjs381-v1
@@ -55,6 +55,13 @@ jobs:
           cp models/tarteel-src/onnx/encoder_model_quantized.onnx ../model-out/tarteel/onnx/
           cp models/tarteel-src/onnx/decoder_model_merged_quantized.onnx ../model-out/tarteel/onnx/
 
+      - name: Sauvegarder le modèle converti (cache)
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: model-out
+          key: tarteel-whisper-base-ar-quran-q8-tjs381-v1
+
       - name: Placer le modèle dans l'application
         run: |
           mkdir -p www/models
@@ -67,7 +74,9 @@ jobs:
           node-version: 22
 
       - name: Installer les dépendances
-        run: npm install
+        run: npm install --onnxruntime-node-install-cuda=skip
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
       - name: Tester le modèle sur une vraie récitation
         run: |
