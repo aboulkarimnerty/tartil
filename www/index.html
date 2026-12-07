@@ -242,7 +242,7 @@ function judgeHeard(heard,final){
   const st=words.link.map(ix=>ix.reduce((a,i)=>RANK[cs[i]]>RANK[a]?cs[i]:a,'')).map((x,k,arr)=>x);
   // un mot affiché n'est "juste" que si tous ses morceaux le sont
   words.link.forEach((ix,k)=>{if(ix.some(i=>cs[i]==='')&&ix.some(i=>cs[i]==='ok')&&!final)st[k]=''});
-  return{st,score:(r.overallPercent??0)/100,ins:r.insertions};
+  return{st,score:st.filter(x=>x==='ok').length/words.length,ins:r.insertions};
 }
 
 /* ---------- affichage ---------- */
@@ -271,7 +271,7 @@ function record(score){
 function finish(score,auto,manual){
   if(done)return;done=true;record(score);
   const pct=Math.round(score*100),ok=res&&res.st?res.st.filter(x=>x==='ok').length:0;
-  setStatus(res&&!manual?`<b>${pct} %</b> — ${ok} mot${ok>1?'s':''} juste${ok>1?'s':''} sur ${words.length}. ${pct>=90?'Très bien !':pct>=60?'Presque : regardez les mots en couleur.':'Reprenez ce verset.'}`:`Noté : ${score>=.9?'je savais':'à revoir'}.`);
+  setStatus(res&&!manual?`<b>${pct} %</b> — ${ok} mot${ok>1?'s':''} juste${ok>1?'s':''} sur ${words.length}. ${res.ins?` (${res.ins} mot${res.ins>1?'s':''} en trop ou répété${res.ins>1?'s':''})`:''} ${pct>=90?'Très bien !':pct>=60?'Presque : regardez les mots en couleur.':'Reprenez ce verset.'}`:`Noté : ${score>=.9?'je savais':'à revoir'}.`);
   renderVerse();
   if(listening){if(auto&&$('#chain').checked)setTimeout(()=>{if(done&&listening){go(1);capture()}},1800);else stopSession()}
   else if(auto&&manual&&$('#chain').checked)setTimeout(()=>{if(done)go(1)},1800);
