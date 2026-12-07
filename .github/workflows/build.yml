@@ -98,15 +98,16 @@ jobs:
           du -sh www/lib/*
           cp node_modules/@capacitor/core/dist/capacitor.js www/
 
-      - name: Tester l'application dans Chrome avec un micro simulé
+      - name: Banc de tests (8 scénarios réels, processeur ralenti comme un téléphone)
         run: |
-          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -af "aformat=channel_layouts=mono,adelay=1200,apad=pad_dur=9" -ar 48000 -ac 1 sample.wav; fi
-          for n in 1 3; do curl -sfL -o v$n.mp3 https://everyayah.com/data/Alafasy_128kbps/00100$n.mp3 || true; done
-          if [ -s v1.mp3 ] && [ -s v3.mp3 ]; then
-            ffmpeg -loglevel error -y -i v1.mp3 -i sample.mp3 -i v3.mp3 -filter_complex "[0:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=0.8[a0];[1:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=0.8[a1];[2:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=9[a2];[a0][a1][a2]concat=n=3:v=0:a=1,adelay=1200" -ar 48000 -ac 1 suite.wav
-          fi
-          npm install --no-save playwright@1.49.1 --onnxruntime-node-install-cuda=skip
-          node test/e2e.mjs "$PWD/sample.wav" && if [ -s suite.wav ]; then node test/e2e-suite.mjs "$PWD/suite.wav"; fi
+          mkdir -p audio
+          for v in 001001 001002 001003 001004 001005 001006 001007 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Alafasy_$v.mp3 https://everyayah.com/data/Alafasy_128kbps/$v.mp3 || true; done
+          for v in 001001 001002 001003 001004 001005 001006 001007; do curl -sfL --retry 3 -o audio/Husary_$v.mp3 https://everyayah.com/data/Husary_128kbps/$v.mp3 || true; done
+          for v in 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Minshawy_$v.mp3 https://everyayah.com/data/Minshawy_Murattal_128kbps/$v.mp3 || true; done
+          ls audio | wc -l
+          npm install --no-save playwright@1.49.1 onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
+          node test/make-audio.mjs audio bench
+          THROTTLE=3 node test/bench.mjs bench
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
