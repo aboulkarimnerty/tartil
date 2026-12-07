@@ -34,12 +34,26 @@ jobs:
           git clone --depth 1 --branch 3.8.1 https://github.com/huggingface/transformers.js tjs
           cd tjs
           pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1" -r scripts/requirements.txt
-          python -m scripts.convert --quantize --modes q8 --model_id tarteel-ai/whisper-base-ar-quran
-          ls -la models/tarteel-ai/whisper-base-ar-quran models/tarteel-ai/whisper-base-ar-quran/onnx
+          # Le modèle de Tarteel n'a pas tous les fichiers de réglages : on complète avec ceux de whisper-base (même tokenizer).
+          python - <<'PY'
+          import os, shutil
+          from huggingface_hub import snapshot_download
+          t = snapshot_download('tarteel-ai/whisper-base-ar-quran', allow_patterns=['*.json','*.txt','*.bin','*.safetensors'])
+          b = snapshot_download('openai/whisper-base', allow_patterns=['*.json','*.txt'])
+          os.makedirs('tarteel-src', exist_ok=True)
+          for f in os.listdir(t):
+              if f != 'training_args.bin': shutil.copy(os.path.join(t, f), 'tarteel-src')
+          for f in os.listdir(b):
+              if f.endswith(('.json','.txt')) and not os.path.exists(os.path.join('tarteel-src', f)):
+                  shutil.copy(os.path.join(b, f), 'tarteel-src'); print('ajouté depuis whisper-base :', f)
+          print(sorted(os.listdir('tarteel-src')))
+          PY
+          python -m scripts.convert --quantize --modes q8 --model_id tarteel-src
+          ls -la models/tarteel-src models/tarteel-src/onnx
           mkdir -p ../model-out/tarteel/onnx
-          cp models/tarteel-ai/whisper-base-ar-quran/*.json ../model-out/tarteel/
-          cp models/tarteel-ai/whisper-base-ar-quran/onnx/encoder_model_quantized.onnx ../model-out/tarteel/onnx/
-          cp models/tarteel-ai/whisper-base-ar-quran/onnx/decoder_model_merged_quantized.onnx ../model-out/tarteel/onnx/
+          cp models/tarteel-src/*.json ../model-out/tarteel/
+          cp models/tarteel-src/onnx/encoder_model_quantized.onnx ../model-out/tarteel/onnx/
+          cp models/tarteel-src/onnx/decoder_model_merged_quantized.onnx ../model-out/tarteel/onnx/
 
       - name: Placer le modèle dans l'application
         run: |
