@@ -408,7 +408,7 @@ async function openMic(){
 }
 function closeMic(){capturing=false;clearInterval(tick);lvlTarget=0;try{proc&&proc.disconnect();[hp,lp1,lp2].forEach(n=>n&&n.disconnect());src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 let sess=[],sessT=[],vStart=0,vStartSample=0,spanStart=0,committed=[],spanW=[];
-window.__dbgRec=()=>({rec:+(recLen/SR).toFixed(2),raw:+(rawChunks.reduce((x,c)=>x+c.length,0)/rawRate).toFixed(2),rawRate,ctxRate:actx&&actx.sampleRate,chunks:rawChunks.length,chunkLen:rawChunks[0]&&rawChunks[0].length,mode:proc&&proc.constructor.name});
+window.__prep=a=>prep(a);window.__dbgRec=()=>({rec:+(recLen/SR).toFixed(2),raw:+(rawChunks.reduce((x,c)=>x+c.length,0)/rawRate).toFixed(2),rawRate,ctxRate:actx&&actx.sampleRate,chunks:rawChunks.length,chunkLen:rawChunks[0]&&rawChunks[0].length,mode:proc&&proc.constructor.name});
 function pendingWords(){return committed.length+spanW.length}
 function capture(){
   chunks=[];rawChunks=[];rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;ipos=0;sess=[];sessT=[];prov='';vStart=0;vStartSample=0;spanStart=0;committed=[];spanW=[];finalPending=false;capturing=true;

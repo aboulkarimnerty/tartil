@@ -9,6 +9,7 @@ const wav = process.argv[2];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
   const f = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
+  if (req.url.startsWith('/__raw')) { const f2 = path.resolve('sample.raw'); if (fs.existsSync(f2)) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return fs.createReadStream(f2).pipe(res); } }
   if (req.url.startsWith('/__test.wav')) { res.writeHead(200, { 'Content-Type': 'audio/wav' }); return fs.createReadStream(wav).pipe(res); }
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
@@ -29,6 +30,13 @@ await page.addInitScript(() => {
 page.on('pageerror', e => console.log('pageerror:', e.message));
 await page.goto('http://localhost:8766/index.html');
 await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 180000 });
+// le même modèle, dans le navigateur, sur l'enregistrement d'origine sans aucun traitement
+console.log('[direct] navigateur, son d\'origine 16 kHz :', await page.evaluate(async () => {
+  const b = await (await fetch('/__raw')).arrayBuffer(); const a = new Float32Array(b);
+  const o = await window.__asr(a); return o.text + ` (${a.length / 16000} s)`; }));
+console.log('[direct] navigateur, avec prep() :', await page.evaluate(async () => {
+  const a = new Float32Array(await (await fetch('/__raw')).arrayBuffer());
+  const o = await window.__asr(window.__prep(a)); return o.text; }));
 await page.selectOption('#vsel', '0');
 await page.check('#chain');
 await page.click('#mic');
