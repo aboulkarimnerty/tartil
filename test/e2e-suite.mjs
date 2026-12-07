@@ -32,6 +32,8 @@ await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#s
 await page.selectOption('#vsel', '0');
 await page.check('#chain');
 await page.click('#mic');
+const tClick = Date.now();
+for (const w of [3000, 6000]) { await page.waitForTimeout(w - (Date.now() - tClick)); console.log(`[mesure] ${((Date.now() - tClick) / 1000).toFixed(1)} s réelles :`, JSON.stringify(await page.evaluate(() => window.__dbgRec && window.__dbgRec()))); }
 const seen = [];
 for (let i = 0; i < 60; i++) {
   await page.waitForTimeout(500);
