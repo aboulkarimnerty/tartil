@@ -50,8 +50,25 @@ for (let i = 0; i < 60; i++) {
   if (seen[seen.length - 1] !== line) { seen.push(line); console.log(`[${(i / 2).toFixed(1)} s] ${line}`); }
   if (!st.on && i > 4) break;
 }
+// Mémoriser : on part de la sourate 2 et on récite Al-Fatiha ; l'application doit s'y placer seule
+await page.waitForTimeout(1500);
+await page.goto('http://localhost:8766/index.html');
+await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 180000 });
+await page.selectOption('#ssel', '1');
+await page.click('[data-m=memo]');
+const t1 = Date.now();
+await page.click('#mic');
+let found = null;
+for (let i = 0; i < 50 && !found; i++) {
+  await page.waitForTimeout(500);
+  const st = await page.evaluate(() => ({ s: document.querySelector('#ssel').value, v: document.querySelector('#vnum').textContent, t: document.querySelector('#status').textContent }));
+  if (st.s === '0') found = st;
+  if (i % 4 === 0) console.log(`[recherche ${((Date.now() - t1) / 1000).toFixed(1)} s] sourate ${+st.s + 1} verset ${st.v} · ${st.t}`);
+}
+console.log(found ? `Recherche : Al-Fatiha trouvée (verset ${found.v}) en ${((Date.now() - t1) / 1000).toFixed(1)} s` : 'Recherche : passage NON trouvé');
 const prog = await page.evaluate(() => { const P = JSON.parse(localStorage.getItem('tartil') || '{}'); return [1, 2, 3].map(v => P[1] && P[1][v] ? P[1][v].best : null); });
 console.log('Scores enregistrés Al-Fatiha 1, 2, 3 :', prog);
 await browser.close(); server.close();
+if (!found) { console.error('ÉCHEC : la recherche du verset n\'a pas trouvé Al-Fatiha.'); process.exit(1); }
 if (prog.some(x => x == null || x < 90)) { console.error('ÉCHEC : l\'enchaînement des versets ne suit pas.'); process.exit(1); }
 console.log('OK : les trois versets sont suivis et enchaînés automatiquement.');

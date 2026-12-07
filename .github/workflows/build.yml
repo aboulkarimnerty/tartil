@@ -45,6 +45,8 @@ jobs:
           mkdir -p www/models/tilawi
           cp tilawi/fastconformer_full_mixed.onnx www/models/tilawi/model.onnx
           cp tilawi/vocab.json www/models/tilawi/vocab.json
+          cp tilawi/quran.json www/models/tilawi/quran-full.json
+          cp tilawi/quran_ctc_tokens.json www/models/tilawi/ctc-full.json
           python3 - <<'PY'
           import json
           q = json.load(open('tilawi/quran.json'))
