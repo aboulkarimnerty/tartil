@@ -98,10 +98,10 @@ jobs:
 
       - name: Tester l'application dans Chrome avec un micro simulé
         run: |
-          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -af "adelay=1200,apad=pad_dur=9" -ar 48000 -ac 1 sample.wav; fi
+          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -af "aformat=channel_layouts=mono,adelay=1200,apad=pad_dur=9" -ar 48000 -ac 1 sample.wav; fi
           for n in 1 3; do curl -sfL -o v$n.mp3 https://everyayah.com/data/Alafasy_128kbps/00100$n.mp3 || true; done
           if [ -s v1.mp3 ] && [ -s v3.mp3 ]; then
-            ffmpeg -loglevel error -y -i v1.mp3 -i sample.mp3 -i v3.mp3 -filter_complex "[0:a]apad=pad_dur=0.8[a0];[1:a]apad=pad_dur=0.8[a1];[2:a]apad=pad_dur=9[a2];[a0][a1][a2]concat=n=3:v=0:a=1,adelay=1200" -ar 48000 -ac 1 suite.wav
+            ffmpeg -loglevel error -y -i v1.mp3 -i sample.mp3 -i v3.mp3 -filter_complex "[0:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=0.8[a0];[1:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=0.8[a1];[2:a]aformat=channel_layouts=mono,aresample=48000,apad=pad_dur=9[a2];[a0][a1][a2]concat=n=3:v=0:a=1,adelay=1200" -ar 48000 -ac 1 suite.wav
           fi
           npm install --no-save playwright@1.49.1 --onnxruntime-node-install-cuda=skip
           node test/e2e.mjs "$PWD/sample.wav" && if [ -s suite.wav ]; then node test/e2e-suite.mjs "$PWD/suite.wav"; fi
