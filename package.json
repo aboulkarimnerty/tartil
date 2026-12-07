@@ -1,0 +1,12 @@
+{
+  "name": "tartil",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tartil : récitation et mémorisation du Coran (sourates 1 à 3)",
+  "dependencies": {
+    "@capacitor/android": "8.3.8",
+    "@capacitor/cli": "8.3.8",
+    "@capacitor/core": "8.3.8",
+    "@capacitor-community/speech-recognition": "8.0.0"
+  }
+}

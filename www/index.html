@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tartil — récitation</title>
+<script src="capacitor.js"></script>
+<style>
+@font-face{font-family:"Amiri Quran";src:url(fonts/amiri-quran-arabic-400-normal.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:"Amiri Quran";src:url(fonts/amiri-quran-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF}
+@font-face{font-family:"Source Sans 3";font-weight:400;src:url(fonts/source-sans-3-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Source Sans 3";font-weight:600;src:url(fonts/source-sans-3-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Source Sans 3";font-weight:700;src:url(fonts/source-sans-3-latin-700-normal.woff2) format("woff2")}
+/* VOICE: calme, respectueux, précis — un outil de travail quotidien.
+   IDEA: la page d'un mushaf enluminé : un cadre doré autour du verset.
+   PICTURE: le verset lui-même, grand, qui se colore mot à mot pendant la récitation.
+   COLOUR and TYPE: encre bleu nuit, or du cadre, blanc papier ; Amiri Quran pour le texte, Source Sans 3 pour l'interface.
+   LAYOUT: barre de modes, choix de sourate, carte du verset, micro et navigation dessous. */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0c1420);--card:light-dark(#fff,#121d2c);--ink:light-dark(#14202e,#e8edf3);--mute:light-dark(#5b6878,#97a3b3);--navy:light-dark(#0f2a4a,#0a1a2e);--gold:light-dark(#a87a1f,#d6aa4c);--line:light-dark(#dfe3e8,#243246);--ok:light-dark(#137a4b,#4cc98a);--bad:light-dark(#c0392b,#ff7a6b);--miss:light-dark(#b26a00,#f0a63a);--mask:light-dark(#e6e9ee,#223044)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 16px;font-weight:600}
+button:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.ar{font-family:"Amiri Quran","Amiri",serif;direction:rtl}
+.wrap{max-width:960px;margin:0 auto;padding:0 max(4vw,14px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--navy);color:#f2f4f7;padding:calc(14px + env(safe-area-inset-top)) 0 0}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:space-between}
+h1{margin:0;font-size:24px;line-height:1.1;letter-spacing:0}
+h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3px}
+.modes{display:flex;gap:4px;margin-top:14px}
+.modes button{border:0;border-radius:10px 10px 0 0;background:transparent;color:#c9d3df;padding:0 18px}
+.modes button[aria-pressed=true]{background:var(--bg);color:var(--ink)}
+.sync{font-size:13px;color:#b9c4d2}
+</style>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>Tartil<small>Récitation, mémorisation et suivi — sourates 1 à 3</small></h1>
+      <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
+    </div>
+    <nav class="modes" role="tablist">
+      <button data-m="reciter" aria-pressed="true">Réciter</button>
+      <button data-m="memo" aria-pressed="false">Mémoriser</button>
+      <button data-m="prog" aria-pressed="false">Progrès</button>
+    </nav>
+  </div>
+</header>
+
+<style>
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:16px 0 10px}
+.chip{border-radius:999px;padding:0 16px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip .ar{font-size:18px;margin-inline-start:6px}
+.bar select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px;margin-inline-start:auto}
+.queue{font-size:14px;color:var(--gold);font-weight:600}
+.page{position:relative;background:var(--card);border-radius:14px;padding:clamp(18px,4vw,40px);margin-top:6px;box-shadow:0 1px 0 var(--line),0 8px 28px -18px #0f2a4a55}
+.page::before{content:"";position:absolute;inset:8px;border:2px solid var(--gold);border-radius:10px;pointer-events:none;opacity:.55}
+.page::after{content:"";position:absolute;inset:13px;border:1px solid var(--gold);border-radius:7px;pointer-events:none;opacity:.35}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:14px;color:var(--mute);position:relative;z-index:1}
+.ph b{color:var(--ink)}
+.verse{position:relative;z-index:1;font-size:clamp(28px,5.2vw,42px);line-height:2.15;text-align:center;margin:14px 0 6px;min-height:2.2em;word-spacing:.08em}
+.w{border-radius:6px;padding:0 .06em;transition:color .25s,background .25s}
+.w.ok{color:var(--ok)}.w.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.w.miss{color:var(--miss);text-decoration:underline wavy var(--miss) 1px;text-underline-offset:.35em}
+.w.next{box-shadow:inset 0 -3px 0 var(--gold)}
+.w.hid{color:transparent;background:var(--mask);user-select:none}
+.num{display:inline-grid;place-items:center;width:1.35em;height:1.35em;border:2px solid var(--gold);border-radius:50%;font-size:.55em;color:var(--gold);vertical-align:middle;margin-inline:.2em;line-height:1}
+.legend{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline-end:5px;vertical-align:-1px}
+</style>
+<main class="wrap" id="practice">
+  <div class="bar" id="surahs"></div>
+  <div class="ph" style="padding:0 2px 4px"><span class="queue" id="queue"></span></div>
+  <section class="page" aria-live="polite">
+    <div class="ph"><span><b id="sname"></b> · verset <b id="vnum"></b> / <span id="vtot"></span></span><span id="vstate"></span></div>
+    <p class="verse ar" id="verse"></p>
+    <div class="legend"><span><i style="background:var(--ok)"></i>juste</span><span><i style="background:var(--bad)"></i>erreur</span><span><i style="background:var(--miss)"></i>oublié</span><span><i style="background:var(--gold)"></i>mot attendu</span></div>
+  </section>
+
+<style>
+.ctl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin:18px 0}
+.mic{width:76px;height:76px;border-radius:50%;background:var(--navy);color:#fff;border:3px solid var(--gold);display:grid;place-items:center;padding:0}
+.mic svg{width:30px;height:30px}
+.mic.on{background:var(--bad);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 10px color-mix(in srgb,var(--bad) 25%,transparent)}}
+.mic:disabled{opacity:.45;cursor:not-allowed;animation:none}
+.status{font-size:15px}
+.status b{font-size:20px}
+.heard{font-size:14px;color:var(--mute);margin-top:4px;min-height:1.4em;overflow-wrap:anywhere}
+.heard .ar{font-size:18px}
+.nav{display:flex;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.row button.good{background:var(--ok);color:#fff;border-color:transparent}
+.row button.warn{background:var(--miss);color:#fff;border-color:transparent}
+.opt{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--mute);min-height:44px}
+.opt input{width:20px;height:20px;accent-color:var(--gold)}
+.kbd{margin:0 0 14px}.kbd label{display:block;font-size:15px;color:var(--mute);margin-bottom:6px}
+.kbd textarea{width:100%;font-size:22px;line-height:1.7;padding:8px 12px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);resize:vertical}
+.kbd textarea:focus{outline:none;border-color:var(--gold)}
+.note{font-size:14px;color:var(--mute);border-inline-start:3px solid var(--gold);padding:4px 12px;margin:14px 0 30px}
+@media(max-width:600px){.ctl{grid-template-columns:auto minmax(0,1fr)}.nav{grid-column:1/-1}.nav button{flex:1}.bar select{margin-inline-start:0;flex:1}}
+</style>
+  <div class="ctl">
+    <button class="mic" id="mic" aria-label="Commencer la récitation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div></div>
+    <div class="nav"><button id="prev" aria-label="Verset précédent">→ Préc.</button><button id="next" aria-label="Verset suivant">Suiv. ←</button></div>
+  </div>
+  <div class="kbd">
+    <label for="typed">Autre possibilité : touchez la zone, puis le micro de votre clavier (réglé en arabe), et récitez.</label>
+    <textarea id="typed" class="ar" dir="rtl" lang="ar" rows="2" placeholder="اكتب أو أملِ هنا…" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  </div>
+  <div class="row" id="memoBtns">
+    <button id="hint">Indice (mot suivant)</button>
+    <button id="reveal">Tout afficher</button>
+  </div>
+  <div class="row">
+    <button class="good" id="knew">Je savais</button>
+    <button class="warn" id="again">À revoir</button>
+    <button id="restart">Recommencer</button>
+    <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
+  </div>
+  <p class="note" id="note">La vérification compare ce que la reconnaissance vocale entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
+</main>
+
+<style>
+#progress{display:none;padding-bottom:40px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.stat b{display:block;font-size:clamp(26px,4vw,36px);line-height:1.1}
+.stat span{font-size:14px;color:var(--mute)}
+.sur{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.sur h2{font-size:20px;margin:0 0 4px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.sur h2 .ar{font-size:24px;font-weight:400}
+.meter{height:10px;border-radius:5px;background:var(--mask);display:flex;overflow:hidden;margin:8px 0 12px}
+.meter i{display:block;height:100%}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(22px,1fr));gap:3px}
+.cells button{min-height:22px;height:22px;padding:0;border-radius:4px;border:0;background:var(--mask);font-size:0}
+.cells button.c1{background:color-mix(in srgb,var(--miss) 70%,transparent)}
+.cells button.c2{background:var(--ok)}
+.cells button.due{outline:2px solid var(--bad);outline-offset:-2px}
+.sub{font-size:14px;color:var(--mute)}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="wrap" id="progress">
+  <div class="stats" id="stats"></div>
+  <div class="row"><button class="good" id="review">Réviser maintenant</button></div>
+  <p class="sub">Chaque case est un verset : gris = pas encore travaillé, orange = en cours, vert = maîtrisé, contour rouge = à réviser aujourd'hui. Touchez une case pour y aller.</p>
+  <div id="surList"></div>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const AR=n=>String(n).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
+const DIA=/[ً-ٰٟۖ-ۭـ ]/g;
+const sk=w=>w.replace(DIA,'').replace(/[أإآٱا]/g,'').replace(/[ىئ]/g,'ي').replace(/ؤ/g,'و').replace(/ء/g,'').replace(/ة/g,'ه').replace(/[^ء-ي]/g,'');
+const INT=[0,1,3,7,14,30];
+const today=()=>{const d=new Date();return Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()))/864e5)};
+
+let Q=[],S=0,V=0,mode='reciter',words=[],res=null,hinted=new Set(),revealAll=false,done=false;
+let queue=null,qi=0;
+let P={1:{},2:{},3:{},meta:{days:[]}};
+try{const s=localStorage.getItem('tartil');if(s)P=Object.assign(P,JSON.parse(s))}catch(e){}
+
+/* ---------- texte ---------- */
+function tokenize(t){const out=[];for(const tok of t.split(/\s+/)){if(!tok)continue;const k=sk(tok);if(!k&&out.length)out[out.length-1].d+=' '+tok;else out.push({d:tok,k})}return out}
+
+function align(ws,spoken){
+  const E=[],own=[];ws.forEach((w,i)=>{for(const c of w.k){E.push(c);own.push(i)}});
+  const n=spoken.length,m=E.length,W=m+1,D=new Uint16Array((n+1)*W);
+  for(let j=0;j<=m;j++)D[j]=j;
+  for(let i=1;i<=n;i++){D[i*W]=i;const si=spoken[i-1];for(let j=1;j<=m;j++){const a=D[(i-1)*W+j-1]+(si===E[j-1]?0:1),b=D[(i-1)*W+j]+1,c=D[i*W+j-1]+1;D[i*W+j]=a<b?(a<c?a:c):(b<c?b:c)}}
+  let bj=0;if(n){for(let j=0;j<=m;j++)if(D[n*W+j]<=D[n*W+bj])bj=j}
+  const hit=new Uint8Array(m);let i=n,j=bj;
+  while(i>0&&j>0){const eq=spoken[i-1]===E[j-1];if(D[i*W+j]===D[(i-1)*W+j-1]+(eq?0:1)){if(eq)hit[j-1]=1;i--;j--}else if(D[i*W+j]===D[(i-1)*W+j]+1)i--;else j--}
+  const h=ws.map(()=>0);for(let k=0;k<m;k++)if(hit[k])h[own[k]]++;
+  const r=ws.map((w,k)=>w.k.length?h[k]/w.k.length:1);
+  return{r,reach:bj?own[bj-1]:-1};
+}
+function stat(k){if(!res||k>res.reach)return'';const r=res.r[k];return r>=.6?'ok':r>=.25?'bad':'miss'}
+
+/* ---------- affichage ---------- */
+function renderSurahs(){$('#surahs').innerHTML=Q.map((s,i)=>`<button class="chip" data-s="${i}" aria-pressed="${i===S}">${s.id}. ${esc(s.fr)}<span class="ar">${esc(s.name)}</span></button>`).join('')+`<select id="vsel" aria-label="Choisir le verset">${Q[S].v.map((_,i)=>`<option value="${i}"${i===V?' selected':''}>Verset ${i+1}</option>`).join('')}</select>`}
+function renderVerse(){
+  const memo=mode==='memo';let nextShown=false;
+  $('#verse').innerHTML=words.map((w,k)=>{let c=stat(k);const hide=memo&&!revealAll&&!c&&!hinted.has(k);if(!c&&!nextShown&&res&&!done){c='next';nextShown=true}
+    return`<span class="w ${c}${hide?' hid':''}">${esc(w.d)}</span>`}).join(' ')+` <span class="num">${AR(V+1)}</span>`;
+  $('#sname').textContent=Q[S].tr+' — '+Q[S].fr;$('#vnum').textContent=V+1;$('#vtot').textContent=Q[S].v.length;
+  const p=P[Q[S].id][V+1];$('#vstate').textContent=!p?'Nouveau':p.b>=4?'Maîtrisé':p.d<=today()?'À réviser':'En cours';
+  $('#memoBtns').style.display=memo?'flex':'none';
+  $('#queue').textContent=queue?`Révision ${qi+1} / ${queue.length}`:'';
+}
+function load(s,v){S=s;V=v;const ta=$('#typed');if(ta)ta.value='';words=tokenize(Q[S].v[V]);res=null;hinted=new Set();revealAll=false;done=false;offset=skelLen();renderSurahs();renderVerse();setStatus(listening?'J\'écoute… récitez le verset.':'Récitez le verset avec le micro ou le clavier.')}
+function setStatus(t){$('#status').innerHTML=t}
+
+/* ---------- progrès ---------- */
+let dirty=new Set(),saveT=null;
+function persist(keys){try{localStorage.setItem('tartil',JSON.stringify(P))}catch(e){}keys.forEach(k=>dirty.add(k));clearTimeout(saveT);saveT=setTimeout(flush,1500)}
+function record(score){
+  const id=Q[S].id,p=P[id][V+1]||{b:0,d:0,n:0,best:0};
+  p.b=score>=.9?Math.min(p.b+1,5):score>=.6?Math.max(p.b,1):1;p.d=today()+INT[p.b];p.n++;p.best=Math.max(p.best,Math.round(score*100));p.t=Date.now();
+  P[id][V+1]=p;const t=today();if(!P.meta.days.includes(t)){P.meta.days.push(t);P.meta.days=P.meta.days.slice(-120)}
+  persist([String(id),'meta']);renderVerse();
+}
+function finish(score,auto,manual){
+  if(done)return;done=true;record(score);
+  const pct=Math.round(score*100),ok=res?res.r.filter((r,k)=>stat(k)==='ok').length:0;
+  setStatus(res&&!manual?`<b>${pct} %</b> — ${ok} mot${ok>1?'s':''} juste${ok>1?'s':''} sur ${words.length}. ${pct>=90?'Très bien !':pct>=60?'Presque : regardez les mots en couleur.':'Reprenez ce verset.'}`:`Noté : ${score>=.9?'je savais':'à revoir'}.`);
+  renderVerse();
+  if(auto&&$('#chain').checked)setTimeout(()=>{if(done)go(1)},1800);
+}
+function go(d){
+  if(queue){qi=Math.max(0,Math.min(queue.length-1,qi+d));if(qi===queue.length-1&&d>0&&done){}const [s,v]=queue[qi];load(s,v);return}
+  let s=S,v=V+d;if(v>=Q[s].v.length){if(s<Q.length-1){s++;v=0}else v=Q[s].v.length-1}if(v<0){if(s>0){s--;v=Q[s].v.length-1}else v=0}load(s,v);
+}
+function dueList(){const t=today(),L=[];Q.forEach((s,i)=>s.v.forEach((_,v)=>{const p=P[s.id][v+1];if(p&&p.d<=t)L.push([i,v])}));return L}
+function renderProgress(){
+  const t=today(),tot=Q.reduce((a,s)=>a+s.v.length,0);let mast=0,cur=0;
+  Q.forEach(s=>Object.values(P[s.id]).forEach(p=>{if(p.b>=4)mast++;else cur++}));
+  let streak=0;const days=new Set(P.meta.days);for(let d=days.has(t)?t:t-1;days.has(d);d--)streak++;
+  const due=dueList().length;
+  $('#stats').innerHTML=[[mast,'versets maîtrisés'],[cur,'versets en cours'],[due,'à réviser aujourd\'hui'],[streak,streak>1?'jours de suite':'jour de suite']].map(([n,l])=>`<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('');
+  $('#review').textContent=due?`Réviser maintenant (${due})`:'Rien à réviser aujourd\'hui';$('#review').disabled=!due;
+  $('#surList').innerHTML=Q.map((s,i)=>{let a=0,b=0;const cells=s.v.map((_,v)=>{const p=P[s.id][v+1];const c=!p?'':p.b>=4?'c2':'c1';if(c==='c2')a++;else if(c)b++;return`<button class="${c}${p&&p.d<=t?' due':''}" data-g="${i}:${v}" aria-label="Verset ${v+1}">${v+1}</button>`}).join('');
+    const n=s.v.length;return`<div class="sur"><h2><span>${s.id}. ${esc(s.tr)} — ${esc(s.fr)}</span><span class="ar">${esc(s.name)}</span></h2><div class="sub">${a} maîtrisés · ${b} en cours · ${n-a-b} pas encore travaillés · ${n} versets</div><div class="meter"><i style="width:${a/n*100}%;background:var(--ok)"></i><i style="width:${b/n*100}%;background:var(--miss)"></i></div><div class="cells">${cells}</div></div>`}).join('');
+}
+
+/* ---------- micro ---------- */
+let dict=null,listening=false,fin='',part='',offset=0;
+const mq=t=>t.replace(/[أا]لف\s+لام\s+(ميم|را|راء)/g,m=>m.includes('ميم')?'الم':'الر');
+const skelAll=()=>sk(mq(fin+' '+part));
+function skelLen(){return skelAll().length}
+function onSpeech(){const raw=(fin+' '+part).trim();check(raw,[...skelAll().slice(offset)])}
+function check(raw,sp){
+  $('#heard').innerHTML=raw?`Entendu : <span class="ar">${esc(raw.slice(-140))}</span>`:'';
+  if(raw&&!/[؀-ۿ]/.test(raw)){setStatus('Le texte reçu n\'est pas en arabe : réglez la langue de dictée sur l\'arabe.');return}
+  if(done)return;if(!sp.length){res=null;renderVerse();return}
+  res=align(words,sp);renderVerse();
+  const last=words.length-1;
+  if(res.reach===last&&stat(last)==='ok')finish(res.r.filter((r,k)=>stat(k)==='ok').length/words.length,true);
+  else{const errs=res.r.filter((r,k)=>k<=res.reach&&stat(k)!=='ok').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à corriger — continuez.`:'Très bien, continuez…')}
+}
+function setMic(on){listening=on;const b=$('#mic');b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Arrêter':'Commencer la récitation')}
+$('#mic').addEventListener('click',()=>{
+  if(!dict)return;
+  if(listening){dict.stop().catch(()=>{});setMic(false);if(res&&!done)finish(res.r.filter((r,k)=>stat(k)==='ok').length/words.length,false);return}
+  fin='';part='';offset=0;
+  dict.start().then(()=>{}).catch(e=>{setMic(false);const c=e&&(e.code||e.message||e);setStatus(String(c).includes('not_granted')?'Micro refusé. Vous pouvez toujours vous auto-évaluer avec « Je savais / À revoir ».':'Le micro n\'a pas pu démarrer. Réessayez.')});
+  setMic(true);setStatus('J\'écoute… récitez le verset.');
+});
+
+/* ---------- événements ---------- */
+document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  $('#practice').style.display=mode==='prog'?'none':'block';$('#progress').style.display=mode==='prog'?'block':'none';if(mode==='prog')renderProgress();else{if(mode==='reciter')queue=null;renderVerse()}});
+$('#surahs').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){queue=null;load(+b.dataset.s,0)}});
+$('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;load(S,+e.target.value)}});
+$('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),[...sk(mq(t))])});
+$('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
+$('#restart').onclick=()=>load(S,V);
+$('#hint').onclick=()=>{const k=words.findIndex((w,i)=>!stat(i)&&!hinted.has(i));if(k>=0){hinted.add(k);renderVerse()}};
+$('#reveal').onclick=()=>{revealAll=true;renderVerse()};
+$('#knew').onclick=()=>{done=false;finish(hinted.size||revealAll?.7:1,true,true)};
+$('#again').onclick=()=>{done=false;finish(.3,false,true)};
+$('#review').onclick=()=>{queue=dueList();qi=0;if(!queue.length)return;document.querySelector('[data-m=memo]').click();load(...queue[0])};
+$('#surList').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;const[s,v]=b.dataset.g.split(':').map(Number);queue=null;document.querySelector('[data-m=memo]').click();load(s,v)});
+document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||mode==='prog')return;if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1)});
+
+/* ---------- données et capacités ---------- */
+$('#verse').textContent='Chargement du texte…';
+fetch('quran.json').then(r=>r.json()).then(d=>{Q=d;load(0,0)}).catch(()=>{$('#verse').textContent='Le texte n\'a pas pu être chargé.'});
+
+function flush(){}
+(async()=>{
+  const C=window.capacitorExports;
+  const SR=C&&window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform()?C.registerPlugin('SpeechRecognition'):null;
+  let ok=false;try{ok=SR&&(await SR.available()).available}catch(e){}
+  if(!ok){$('#mic').disabled=true;$('#note').insertAdjacentHTML('afterbegin','<b>Reconnaissance vocale indisponible sur ce téléphone</b> : installez ou mettez à jour l\'application « Google », ou utilisez la zone de saisie avec le micro du clavier. ');return}
+  let want=false,partCb=()=>{},finCb=()=>{},stateCb=()=>{},restartT=null;
+  const run=()=>SR.start({language:'ar-SA',maxResults:1,partialResults:true,popup:false}).catch(()=>{if(want){clearTimeout(restartT);restartT=setTimeout(run,600)}});
+  SR.addListener('partialResults',d=>{const t=d&&d.matches&&d.matches[0];if(t)partCb({text:t})});
+  SR.addListener('listeningState',d=>{if(d.status==='stopped'){finCb({text:''});if(want){clearTimeout(restartT);restartT=setTimeout(run,250)}else stateCb({state:'idle'})}});
+  dict={
+    start:async()=>{let p=await SR.checkPermissions();if(p.speechRecognition!=='granted')p=await SR.requestPermissions();if(p.speechRecognition!=='granted')throw{code:'not_granted'};want=true;run()},
+    stop:async()=>{want=false;clearTimeout(restartT);try{await SR.stop()}catch(e){}},
+    onPartial:f=>{partCb=f},onFinal:f=>{finCb=f},onState:f=>{stateCb=f}
+  };
+  dict.onPartial(({text})=>{part=text||'';onSpeech()});
+  dict.onFinal(()=>{fin+=' '+part;part='';onSpeech()});
+  dict.onState(({state})=>{if(state==='idle'&&listening)setMic(false)});
+})();
+}
+</script>
+</body>
+</html>
