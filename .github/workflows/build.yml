@@ -81,7 +81,7 @@ jobs:
       - name: Tester le modèle sur une vraie récitation
         run: |
           curl -sfL -o sample.mp3 https://everyayah.com/data/Alafasy_128kbps/001002.mp3 || true
-          if [ -s sample.mp3 ]; then ffmpeg -loglevel error -y -i sample.mp3 -ar 16000 -ac 1 -f f32le sample.raw; fi
+          if [ -s sample.mp3 ]; then (command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)) >/dev/null; ffmpeg -loglevel error -y -i sample.mp3 -ar 16000 -ac 1 -f f32le sample.raw; fi
           node test/asr-test.mjs sample.raw
 
       - name: Copier transformers.js et le moteur ONNX
