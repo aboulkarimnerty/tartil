@@ -146,6 +146,64 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk Tartil.apk
           ls -la Tartil.apk
 
+      - name: Garder l'APK et les enregistrements de test
+        uses: actions/upload-artifact@v4
+        with:
+          name: tartil-test
+          retention-days: 3
+          path: |
+            Tartil.apk
+            bench/*.wav
+            bench/scenarios.json
+
+  # 4. La vraie application, installée dans un téléphone Android émulé, écoute les mêmes récitations
+  telephone:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: tartil-test
+          path: .
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Outils de test
+        run: npm install --no-save playwright@1.49.1 --onnxruntime-node-install-cuda=skip
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Activer l'accélération (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Téléphone Android émulé (Android 14) — 8 scénarios dans la vraie application
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            adb install -r Tartil.apk
+            adb shell pm grant dj.tartil.app android.permission.RECORD_AUDIO
+            ANDROID=1 THROTTLE=1 node test/bench.mjs bench
+
+  # 5. Publication seulement si tout est bon
+  publier:
+    needs: [build, telephone]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tartil-test
+          path: .
       - name: Publier l'APK (onglet Releases)
         uses: softprops/action-gh-release@v2
         with:

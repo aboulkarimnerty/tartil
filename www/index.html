@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 17</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 18</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -68,7 +68,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:14px;color:var(--mute);position:relative;z-index:1}
 .ph b{color:var(--ink)}
 .verse{position:relative;z-index:1;font-size:clamp(28px,5.2vw,42px);line-height:2.15;text-align:center;margin:14px 0 6px;min-height:2.2em;word-spacing:.08em}
-.w{border-radius:6px;padding:0 .06em;transition:color .25s,background .25s}
+.w{border-radius:6px;padding:0 .06em;transition:color .25s,background .25s;cursor:pointer}
 .w.ok{color:var(--ok)}.w.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
 .w.unc{color:var(--gold);text-decoration:underline dotted var(--gold) 2px;text-underline-offset:.35em}
 .w.miss{color:var(--miss);text-decoration:underline wavy var(--miss) 1px;text-underline-offset:.35em}
@@ -134,6 +134,13 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <label class="opt"><input type="checkbox" id="chain" checked> Enchaîner au verset suivant</label>
     <label class="opt"><input type="checkbox" id="autostop" checked> Arrêt automatique après 15 s de silence</label>
     <label class="opt"><input type="checkbox" id="seek" checked> Retrouver automatiquement le passage récité</label>
+    <label class="opt"><input type="checkbox" id="vib" checked> Vibrer à chaque faute</label>
+    <label class="opt">Exigence : <select id="lvlSel"><option value="0">Souple</option><option value="1">Normale</option><option value="2">Stricte</option></select></label>
+  </div>
+  <div class="row">
+    <button id="listen">▶ Écouter le verset</button>
+    <select id="reciter" aria-label="Récitant"><option value="Alafasy_128kbps">Mishary Alafasy</option><option value="Husary_128kbps">Mahmoud Al-Husary</option><option value="Minshawy_Murattal_128kbps">Al-Minshawi</option><option value="Abdul_Basit_Murattal_192kbps">Abdul Basit</option></select>
+    <label class="opt"><input type="checkbox" id="loop"> En boucle</label>
   </div>
   <p class="note" id="note">La reconnaissance utilise le modèle libre Tilawi (FastConformer), entraîné sur la récitation du Coran, et sa correction mot par mot, vérifiée par un alignement sur le verset attendu ; tout se passe sur le téléphone, sans internet. La vérification compare ce qu'il entend au texte du verset : elle repère les mots oubliés, ajoutés ou mal dits. Elle ne juge pas les règles fines du tajwid (makharij, madd, ghunna) : pour cela, rien ne remplace un enseignant.</p>
 </main>
@@ -271,18 +278,25 @@ function linkWords(D,C){
 const RANK={'':0,ok:1,unc:2,bad:3,miss:4};
 function lev(a,b){const m=b.length;let p=[...Array(m+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[m]}
 /* statut de chaque mot de référence d'après une transcription */
+/* niveau d'exigence : 0 souple, 1 normal, 2 strict */
+let LVL=1;try{const l=+localStorage.getItem('tartil-lvl');if(l>=0&&l<=2)LVL=l}catch(e){}
 function entryStatus(w,final){
   if(w.operation==='unattempted')return final?'miss':'';
-  if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||''),d=lev(a,b);if(!(b.length>=3&&(a.startsWith(b)||a.endsWith(b)))&&(b.length<4?d>0:(d>1&&d/b.length>0.34)))return'bad'}
-  return w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad';
+  if(w.operation==='substitution'&&w.judgment==='correct'&&LVL>0){const a=sk(w.observed||''),b=sk(w.expected||''),d=lev(a,b);
+    // préfixe و / ف oublié ou ajouté (« وقال » ↔ « قال ») : faute en mode normal et strict
+    const pre=(a.length===b.length+1&&/^[وف]/.test(a)&&a.slice(1)===b)||(b.length===a.length+1&&/^[وف]/.test(b)&&b.slice(1)===a);
+    if(pre)return'bad';
+    if(LVL===2?d>0&&!(b.length>=3&&(a.startsWith(b)||a.endsWith(b))&&a.length-b.length<=1):(!(b.length>=3&&(a.startsWith(b)||a.endsWith(b)))&&(b.length<4?d>0:(d>1&&d/b.length>0.34))))return'bad'}
+  if(w.judgment==='uncertain')return LVL===0?'ok':LVL===2&&final?'bad':'unc';
+  return w.judgment==='correct'?'ok':w.operation==='omission'?'miss':'bad';
 }
 function cleanStatuses(C,heard,final){
-  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>'');
-  for(const w of r.words)if(w.expectedIndex!=null)cs[w.expectedIndex]=entryStatus(w,final);
-  return{cs,ins:r.insertions};
+  const r=window.__tq.TQ.judgeAttempt(C,heard),cs=C.map(()=>''),obs=C.map(()=>'');
+  for(const w of r.words)if(w.expectedIndex!=null){cs[w.expectedIndex]=entryStatus(w,final);obs[w.expectedIndex]=w.observed||''}
+  return{cs,ins:r.insertions,obs};
 }
 /* un mot reconnu juste pendant la récitation reste juste (règle : ne jamais marquer faux un mot juste) */
-let bestCs=null;
+let bestCs=null,curObs=null,prevSt=null;
 function mergeBest(cs){if(!bestCs||bestCs.length!==cs.length)bestCs=cs.map(()=>'');cs.forEach((x,i)=>{if(x==='ok')bestCs[i]='ok'});return cs.map((x,i)=>bestCs[i]==='ok'?'ok':x)}
 function finalJ(h){const j=judgeHeard(h,true);return projectCs(mergeBest(j.cs),true,j.ins)}
 /* statuts des mots de référence -> statuts des mots affichés (uthmani) */
@@ -299,7 +313,7 @@ function judgeHeard(heard,final,extra){
   if(!T){const a=align(words,[...sk(heard.join(''))]);return{st:words.map((w,k)=>k>a.reach?(final?'miss':''):a.r[k]>=.8?'ok':a.r[k]>=.3?'bad':'miss'),score:a.r.filter(x=>x>=.8).length/words.length,ins:0}}
   const C=refWords().words;
   if(!words.link||words.link.key!==key){words.link=linkWords(words,C);words.link.key=key}
-  const{cs,ins}=cleanStatuses(C,heard,final);const info={};
+  const{cs,ins,obs}=cleanStatuses(C,heard,final);const info={};curObs={key,obs};window.__obs=curObs;
   if(final&&extra){
     // 2e vérification : ressemblance du son avec chaque mot attendu (alignement forcé)
     if(extra.conf){info.conf=extra.conf;cs.forEach((x,i)=>{const c=extra.conf[i];if(c==null)return;if((x==='bad'||x==='unc')&&c>=.6)cs[i]='ok';else if(x==='miss'&&c>=.75)cs[i]='ok'})}
@@ -319,10 +333,13 @@ function renderSurahs(){
 function renderVerse(){
   const memo=mode==='memo';let nextShown=false;
   $('#verse').innerHTML=words.map((w,k)=>{let c=stat(k);const hide=memo&&!revealAll&&!c&&!hinted.has(k);if(!c&&!nextShown&&res&&!done){c='next';nextShown=true}
-    return`<span class="w ${c}${hide?' hid':''}">${esc(w.d)}</span>`}).join(' ')+` <span class="num">${AR(V+1)}</span>`;
+    return`<span class="w ${c}${hide?' hid':''}" data-k="${k}">${esc(w.d)}</span>`}).join(' ')+` <span class="num">${AR(V+1)}</span>`;
   $('#sname').textContent=Q[S].tr+' — '+Q[S].fr;$('#vnum').textContent=V+1;$('#vtot').textContent=Q[S].v.length;
   const p=P[Q[S].id][V+1];$('#vstate').textContent=!p?'Nouveau':p.b>=4?'Maîtrisé':p.d<=today()?'À réviser':'En cours';
   $('#memoBtns').style.display=memo?'flex':'none';
+  // vibration discrète à chaque nouvelle faute pendant l'écoute
+  if(res&&res.st&&listening&&$('#vib')&&$('#vib').checked&&prevSt&&prevSt.key===key0()){if(res.st.some((x,i)=>(x==='bad'||x==='miss')&&prevSt.st[i]!==x))try{navigator.vibrate&&navigator.vibrate(70)}catch(e){}}
+  prevSt=res&&res.st?{key:key0(),st:res.st.slice()}:null;
   $('#queue').textContent=queue?`Révision ${qi+1} / ${queue.length}`:'';
   // banc de tests : progression de la tête de lecture
   const key=Q[S].id+':'+(V+1);if(window.__events){const l=window.__events[window.__events.length-1];if(!l||l.key!==key||l.head!==headP)window.__events.push({t:performance.now(),key,head:headP})}
@@ -330,6 +347,7 @@ function renderVerse(){
   if(listening){const n=document.querySelector('#verse .w.next');if(n){const r=n.getBoundingClientRect();if(r.top<70||r.bottom>innerHeight-150)n.scrollIntoView({block:'center',behavior:'smooth'})}}
 }
 function load(s,v){S=s;V=v;bestCs=null;headP=0;fullCs=null;const ta=$('#typed');if(ta)ta.value='';words=tokenize(Q[S].v[V]);res=null;hinted=new Set();revealAll=false;done=false;offset=skelLen();renderSurahs();renderVerse();setStatus(listening?'J\'écoute… récitez le verset.':'Récitez le verset avec le micro ou le clavier.')}
+function key0(){return Q[S].id+':'+(V+1)}
 function setStatus(t){$('#status').innerHTML=t}
 
 /* ---------- progrès ---------- */
@@ -408,7 +426,8 @@ function keepAwake(on){
     if(KA)(on?KA.keepAwake():KA.allowSleep()).catch(()=>{})}catch(e){}
   try{if(on&&navigator.wakeLock&&!wakeLock)navigator.wakeLock.request('screen').then(l=>{wakeLock=l;l.addEventListener('release',()=>{wakeLock=null})}).catch(()=>{});if(!on&&wakeLock){wakeLock.release();wakeLock=null}}catch(e){}
 }
-function setMic(on){keepAwake(on);listening=on;window.__listening=on;const b=$('#mic');b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Arrêter':'Commencer la récitation')}
+function stopPlayer(){try{player.pause()}catch(e){}}
+function setMic(on){if(on)stopPlayer();keepAwake(on);listening=on;window.__listening=on;const b=$('#mic');b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Arrêter':'Commencer la récitation')}
 
 /* enregistrement 16 kHz + détection de fin de récitation */
 const SR=16000;
@@ -583,6 +602,28 @@ let verifyQ=[];
 const curKey=()=>Q[S].id+':'+(V+1);
 function stripBsm(list,get){let k=0;while(k<list.length&&k<4&&goodW(BSM[k],get(list[k])))k++;return k>=3?list.slice(k):list}
 let toastT=null;
+function wordInfo(k){
+  const w=words[k];if(!w)return;const c=stat(k),key=key0();
+  let heard='';if(curObs&&curObs.key===key&&words.link)heard=(words.link[k]||[]).map(i=>curObs.obs[i]).filter(Boolean).join(' ');
+  const lab={ok:'juste',bad:'mal dit',miss:'oublié',unc:'incertain'}[c]||'pas encore récité';
+  const p=P[Q[S].id][V+1],flagged=p&&p.m&&p.m.includes(k);
+  toast(`<b class="ar">${esc(w.d)}</b> — ${lab}${heard&&c!=='ok'?`<br>Entendu : <span class="ar">${esc(heard)}</span>`:''}<br><button id="flagW" data-k="${k}">${flagged?'Retirer des mots à revoir':'Marquer ce mot à revoir'}</button> <button id="playV">Écouter le verset</button>`);
+}
+function flagWord(k){
+  const id=Q[S].id,p=P[id][V+1]||(P[id][V+1]={b:0,d:today(),n:0,best:0});
+  p.m=(p.m||[]).filter(i=>i>=0);const i=p.m.indexOf(k);
+  if(i>=0)p.m.splice(i,1);else{p.m.push(k);p.m.sort((a,b)=>a-b);p.mt=Date.now();p.b=Math.min(p.b,1);p.d=today()}
+  if(!p.m.length){delete p.m;delete p.mt}
+  persist([id]);toast(i>=0?'Mot retiré de la liste à revoir.':'Mot ajouté à « Mots à revoir » (onglet Progrès).');
+}
+/* écoute d'un récitant (en ligne) */
+const player=new Audio();let loopV=false;
+function playVerse(){
+  const id=Q[S].id,u=`https://everyayah.com/data/${$('#reciter').value}/${String(id).padStart(3,'0')}${String(V+1).padStart(3,'0')}.mp3`;
+  if(listening){toast('Arrêtez le micro pour écouter le récitant.');return}
+  player.src=u;player.loop=$('#loop').checked;player.play().then(()=>setStatus('Écoute du verset…')).catch(()=>toast('Écoute impossible : vérifiez la connexion internet.'));
+}
+player.onended=()=>setStatus('Récitez le verset avec le micro ou le clavier.');
 function toast(html){const el=$('#toast');el.innerHTML=html;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{el.hidden=true},7000)}
 /* verset quitté par la tête de lecture : on le réécoute d'un bloc pour un verdict fiable, puis on note */
 async function verifyClosed(it){
@@ -741,6 +782,13 @@ $('#surahs').addEventListener('change',e=>{if(e.target.id==='vsel'){queue=null;l
 $('#typed').addEventListener('input',e=>{const t=e.target.value;if(done&&!t.trim())return;check(t.trim(),false)});
 $('#prev').onclick=()=>go(-1);$('#next').onclick=()=>go(1);
 $('#restart').onclick=()=>load(S,V);
+$('#verse').addEventListener('click',e=>{const t=e.target.closest('.w');if(t&&!t.classList.contains('hid'))wordInfo(+t.dataset.k)});
+$('#toast').addEventListener('click',e=>{if(e.target.id==='flagW')flagWord(+e.target.dataset.k);else if(e.target.id==='playV')playVerse()});
+$('#listen').onclick=()=>{if(!player.paused){player.pause();setStatus('Écoute arrêtée.');return}playVerse()};
+$('#loop').onchange=()=>{player.loop=$('#loop').checked};
+try{const r=localStorage.getItem('tartil-rec');if(r)$('#reciter').value=r}catch(e){}
+$('#reciter').onchange=()=>{try{localStorage.setItem('tartil-rec',$('#reciter').value)}catch(e){}};
+$('#lvlSel').value=String(LVL);$('#lvlSel').onchange=()=>{LVL=+$('#lvlSel').value;try{localStorage.setItem('tartil-lvl',LVL)}catch(e){}toast(['Souple : seules les vraies fautes et les oublis comptent.','Normale : les mots déformés et les و / ف oubliés comptent.','Stricte : la moindre lettre différente compte.'][LVL])};
 $('#hint').onclick=()=>{const k=words.findIndex((w,i)=>!stat(i)&&!hinted.has(i));if(k>=0){hinted.add(k);renderVerse()}};
 $('#reveal').onclick=()=>{revealAll=true;renderVerse()};
 $('#knew').onclick=()=>{done=false;finish(hinted.size||revealAll?.7:1,true,true)};
