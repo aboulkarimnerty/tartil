@@ -256,8 +256,10 @@ function select(s,a,noScroll){
 
 /* ---------- événements du moteur ---------- */
 const NAMES={wrong_word:'mot erroné',omitted_word:'mot oublié',added_word:'mot en trop',skipped_passage:'passage sauté'};
-function onEvent(e){
-  window.__ev.push({t:performance.now(),e});
+function onEvent(e,who){
+  window.__ev.push({t:performance.now(),e,who});
+  if(who==='free'&&active!=='free'&&e.type==='position'&&e.state==='locked'&&e.observed&&e.observed[0])switchTo('free');   // la recherche a trouvé : elle prend la main
+  if(who!==active)return;   // seule la séance qui suit la personne met l'écran à jour
   if(e.type==='position')onPosition(e);else if(e.type==='checker')onChecker(e);
 }
 function markRange(st,en){
@@ -276,7 +278,9 @@ function onPosition(e){
     else if(e.state==='ambiguous')setStatus('Plusieurs passages se ressemblent : continuez, je vérifie.');}
   if(e.withdrawn)for(const w of e.withdrawn){const r=reached.get(w.surah+':'+w.ayah);if(r&&r.delete(w.word))paintRef(w)}
   const c=e.observed&&e.observed[0];if(!c||e.state!=='locked')return;
+  lastProgress=performance.now();
   const prev=last;
+  if(c.prefix==='basmala'&&c.word.surah===1&&c.span.start.ayah===2){if(viewS!==1){last=c.word;select(1,c.word.ayah,true)}markRange({surah:1,ayah:1,word:1},{surah:1,ayah:1,word:4})}   // la Basmala est le verset 1 d'Al-Fatiha
   if(c.word.surah!==viewS){last=c.word;select(c.word.surah,c.word.ayah,true)}
   markRange(c.span.start,c.word);
   last=c.word;
@@ -307,7 +311,8 @@ function finalize(key){
   finalized.add(key);const[s,a]=key.split(':').map(Number),L=(W[s][a]||[]).length;if(!L)return;
   const r=reached.get(key)||new Set();
   const st=Array.from({length:L},(_,i)=>{const e=errAt.get(key+':'+(i+1));if(e&&e.errorClass!=='added_word')return e.errorClass==='wrong_word'?'bad':'miss';return r.has(i+1)?'ok':'miss'});
-  const skipped=[...errAt.values()].some(e=>e.errorClass==='skipped_passage'&&e.location.surah===s&&e.location.ayah===a);
+  const omit=st.filter((x,i)=>{const e=errAt.get(key+':'+(i+1));return e&&e.errorClass==='omitted_word'}).length;
+  const skipped=[...errAt.values()].some(e=>e.errorClass==='skipped_passage'&&e.location.surah===s&&e.location.ayah===a)||(omit>=Math.ceil(L/2)&&r.size<=L-omit);
   if(!skipped&&r.size<0.5*L)return;   // à peine commencé : pas de note
   const score=skipped?0:st.filter(x=>x==='ok').length/L;
   recordFor(s,a,score,st,skipped);
@@ -335,34 +340,69 @@ function alertMistake(){
     o.connect(g).connect(c.destination);o.start(n);o.stop(n+0.22)}catch(e){}
 }
 
-/* ---------- micro ---------- */
-let tick=null;
+/* ---------- micro : capture maison, pour pouvoir donner le même son à deux séances ---------- */
+// Séance « passage choisi » (démarre tout de suite sur la sourate affichée) et, si la personne récite ailleurs,
+// séance « récitation libre » qui reçoit les 8 dernières secondes puis la suite : elle retrouve le passage, n'importe où.
+let tick=null,actx=null,stream=null,tap=null,ring=[],ringLen=0,sess={},active='',lastProgress=0,lastVoice=0,spawned=false;
+const TAP=`registerProcessor("tartil-tap",class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}
+process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}})`;
+function policy(){return{minConfidence:[0.75,0.6,0.45][LVL],confirm:{after:'next-word'}}}
+function newSession(name,free){
+  const se=free?tilawa.startFreeRecitation(policy()):tilawa.startMemorization({surah:S,fromAyah:A,toAyah:nAy(S)},policy());
+  se.subscribe(e=>onEvent(e,name));sess[name]=se;return se;
+}
+function onPcm(x){
+  const rate=actx.sampleRate;let e=0;for(let k=0;k<x.length;k++)e+=x[k]*x[k];const db=10*Math.log10(e/x.length+1e-10);
+  $('#lvl').style.width=Math.max(0,Math.min(100,(db+60)*1.8))+'%';
+  if(db>-42){lastLoud=performance.now();lastVoice=lastLoud}
+  ring.push(x);ringLen+=x.length;while(ringLen-ring[0].length>rate*8){ringLen-=ring[0].length;ring.shift()}
+  for(const se of Object.values(sess))se.pushAudio(x,rate).catch(()=>{});
+  // la personne parle mais le passage choisi ne la suit plus depuis 5 s : on lance la recherche dans tout le Coran
+  const now=performance.now();
+  if(!spawned&&$('#seek').checked&&active==='decl'&&now-lastVoice<1000&&now-Math.max(lastProgress,startedAt)>5000){
+    spawned=true;const f=newSession('free',true);const all=new Float32Array(ringLen);let o=0;for(const r of ring){all.set(r,o);o+=r.length}f.pushAudio(all,rate).catch(()=>{});
+    setStatus('Ce n\'est pas ce passage : je cherche où vous en êtes dans le Coran…');
+  }
+}
+let startedAt=0;
 async function start(){
   if(!tilawa){toast(loadErr?'Le moteur n\'a pas pu se charger.':'Le moteur se charge encore, un instant…');return}
   if(beepCtx&&beepCtx.state==='suspended')beepCtx.resume();else if(!beepCtx)try{beepCtx=new AudioContext()}catch(e){}
   player.pause();
   reached=new Map();errs=new Map();errAt=new Map();alerted=new Set();ignored=new Set();touched=new Map();finalized=new Set();last=null;tState='';
   renderSurah(S);showAyah(A);
-  const policy={minConfidence:[0.75,0.6,0.45][LVL],confirm:{after:'next-word'}};
-  const free=!(mode==='memo'&&!$('#seek').checked);
-  session=free?tilawa.startFreeRecitation(policy):tilawa.startMemorization({surah:S,fromAyah:A,toAyah:nAy(S)},policy);
-  session.subscribe(onEvent);
-  try{mic=await tilawa.listen(session,{onLevel:db=>{$('#lvl').style.width=Math.max(0,Math.min(100,(db+60)*1.8))+'%';if(db>-42)lastLoud=performance.now()}});}
-  catch(e){setStatus(e&&e.reason==='denied'?'Le micro est refusé : autorisez-le dans les réglages du téléphone.':'Le micro n\'a pas pu s\'ouvrir.');session=null;return}
-  listening=true;lastLoud=performance.now();setMicUI(true);
-  setStatus(free?'J\'écoute… récitez n\'importe quel passage, je vous suis.':`J'écoute… récitez à partir du verset ${A}.`);
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    actx=new AudioContext();await actx.resume();
+    await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP],{type:'text/javascript'})));
+    tap=new AudioWorkletNode(actx,'tartil-tap');const g=actx.createGain();g.gain.value=0;
+    actx.createMediaStreamSource(stream).connect(tap).connect(g).connect(actx.destination);
+    tap.port.onmessage=ev=>{if(listening)onPcm(ev.data)};
+  }catch(e){setStatus(e&&e.name==='NotAllowedError'?'Le micro est refusé : autorisez-le dans les réglages du téléphone.':'Le micro n\'a pas pu s\'ouvrir.');closeMic();return}
+  sess={};ring=[];ringLen=0;spawned=false;
+  const freeOnly=mode==='reciter'&&$('#seek').checked&&A===1&&!LS('tartil-pos');   // jamais rien choisi : on écoute partout
+  newSession(freeOnly?'free':'decl',freeOnly);active=freeOnly?'free':'decl';
+  listening=true;startedAt=lastLoud=lastProgress=performance.now();lastVoice=0;setMicUI(true);
+  setStatus(`J'écoute… récitez à partir de ${esc(Q[S-1].tr)}, verset ${A}${$('#seek').checked?' (ou n\'importe quel autre passage)':''}.`);
   try{window.Capacitor&&Capacitor.Plugins.KeepAwake&&Capacitor.Plugins.KeepAwake.keepAwake()}catch(e){}
   clearInterval(tick);tick=setInterval(()=>{if(listening&&$('#autostop').checked&&performance.now()-lastLoud>15000){setStatus('Arrêt après 15 s de silence.');stop()}},1000);
 }
+function switchTo(name){
+  if(active===name)return;const old=sess[active];active=name;
+  if(old){delete sess[Object.keys(sess).find(k=>sess[k]===old)];old.end().catch(()=>{}).finally(()=>old.dispose())}
+  tState='';
+}
+function closeMic(){try{tap&&tap.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());tap=actx=stream=null}
 async function stop(){
-  if(!listening)return;listening=false;stopping=true;clearInterval(tick);setMicUI(false);
+  if(!listening)return;listening=false;stopping=true;clearInterval(tick);setMicUI(false);closeMic();
   setStatus('Je termine l\'analyse…');
-  try{await mic.stop()}catch(e){console.warn(e)}
+  for(const[name,se]of Object.entries(sess)){try{await se.end()}catch(e){console.warn(e)}}
   for(const key of touched.keys())if(!finalized.has(key))finalize(key);
-  const n=[...errAt.values()].filter(e=>e.state==='confirmed').length,v=touched.size;
+  const n=[...errAt.values()].filter(e=>e.state==='confirmed').length,v=[...touched.keys()].filter(k=>finalized.has(k)).length;
   setStatus(v?`Séance terminée : ${v} verset${v>1?'s':''} suivi${v>1?'s':''}, ${n} faute${n>1?'s':''}. Touchez un mot coloré pour le détail.`:'Séance terminée : je n\'ai rien reconnu. Rapprochez le téléphone et récitez un peu plus fort.');
   if(last)paintRef(nextOf(last));
-  stopping=false;
+  for(const se of Object.values(sess))try{se.dispose()}catch(e){}
+  sess={};stopping=false;
   try{window.Capacitor&&Capacitor.Plugins.KeepAwake&&Capacitor.Plugins.KeepAwake.allowSleep()}catch(e){}
 }
 function setMicUI(on){$('#mic').classList.toggle('on',on);$('#mic').setAttribute('aria-label',on?'Arrêter':'Commencer la récitation');if(!on)$('#lvl').style.width='0'}
