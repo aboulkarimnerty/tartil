@@ -193,6 +193,7 @@ jobs:
           script: |
             adb install -r Tartil.apk
             adb shell pm grant dj.tartil.app android.permission.RECORD_AUDIO
+            sleep 90
             ANDROID=1 THROTTLE=1 node test/bench.mjs bench
 
   # 5. Publication seulement si tout est bon

@@ -551,7 +551,9 @@ async function runHead(){
     // verset entendu en entier + début du suivant entendu : on passe tout de suite au suivant (la vérification suit en arrière-plan)
     // verset entendu (presque) en entier + suivant entendu : on passe tout de suite au suivant (la vérification suit en arrière-plan).
     // Sur un téléphone lent, la fenêtre peut déjà être plus loin dans le verset suivant : on le reconnaît où qu'il soit (rattrapage).
-    if(headP>=C.length-(C.length>=4?1:0)&&listening&&$('#chain').checked){
+    // verset très court (« الم ») que la tête n'a pas reconnu : on accepte de passer si le suivant est clairement récité (3 mots)
+    const tiny=C.length<=2&&headP<C.length;
+    if((headP>=C.length-(C.length>=4?1:0)||tiny)&&listening&&$('#chain').checked){
       const full=headP>=C.length;
       const restAll=tw.slice(lastCur+1),tail=C.slice(Math.max(0,headP-4)),isCur=o=>tail.some(e=>good(e,o.w));
       for(let k=1;k<=3;k++){
@@ -573,7 +575,7 @@ async function runHead(){
           // un seul mot suffit s'il suit immédiatement la fin du verset et qu'il est dit exactement
           const single=full&&best.j0===0&&best.m===1&&lastCur>=0&&best.i===0&&strongS(nw[0],first.w);
           const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
-          if((best.m>=need&&(best.j0===0||best.m>=2))||single||strong2){headTransition(Math.max(at,spanStart+SR*0.5),best.j0+best.m);break}
+          if(tiny?best.m>=3:((best.m>=need&&(best.j0===0||best.m>=2))||single||strong2)){headTransition(Math.max(at,spanStart+SR*0.5),best.j0+best.m);break}
         }else{
           // la tête a pris du retard (téléphone lent) : la récitation est déjà plus loin, on rattrape
           const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
@@ -743,7 +745,7 @@ function follow(final){
   const hitsK=k=>r.words.filter(w=>w.expectedIndex!=null&&own[w.expectedIndex]===k&&okish(w));
   // mots qui n'existent que dans le verset k (pas dans ceux d'avant) : seuls eux prouvent un saut
   const ownOnly=k=>{const before=new Set();for(let j=0;j<k;j++)refs[j].words.forEach(x=>before.add(window.__tq.TQ.normalizeArabic(x)));return hitsK(k).filter(w=>!before.has(window.__tq.TQ.normalizeArabic(C[w.expectedIndex])))};
-  const needK=k=>refs[k]?Math.min(k===1?2:3,refs[k].words.length):99;
+  const needK=k=>refs[k]?Math.min(k===1?(final?1:2):3,refs[k].words.length):99;   // à l'arrêt, un mot du verset suivant suffit
   // la lecture est passée au verset suivant (ou au surlendemain : le suivant a été sauté)
   for(const k of[1,2]){
     if(refs.length<=k)continue;
