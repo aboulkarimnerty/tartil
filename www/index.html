@@ -172,16 +172,21 @@ import * as TQ from './lib/tilawi-quran-asr.js';
 const prog=d=>window.dispatchEvent(new CustomEvent('asr-progress',{detail:d}));
 try{
   const [vocab,verses,tokens]=await Promise.all(['vocab','verses','tokens'].map(f=>fetch(`models/tilawi/${f}.json`).then(r=>r.json())));
-  const wk=new Worker('asr-worker.js');let nid=0;const pend={};
-  await new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress')prog(m.pc);else if(m.type==='ready')ok();else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load'})});
-  const runModel=a=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);wk.postMessage({type:'run',id,audio:c},[c.buffer])});
+  // deux moteurs indépendants (le téléphone a 8 cœurs) : l'un pour la tête de lecture, l'autre pour la vérification
+  let nid=0;const pend={};
+  const mkWorker=onProg=>{const wk=new Worker('asr-worker.js');const ready=new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress'){if(onProg)onProg(m.pc)}else if(m.type==='ready')ok();else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load'})});return{wk,ready}};
+  const W1=mkWorker(prog);await W1.ready;let W2=null,w2ok=false;
+  setTimeout(()=>{W2=mkWorker(null);W2.ready.then(()=>{w2ok=true}).catch(e=>console.warn('2e moteur indisponible',e))},500);
+  const perf=window.__perf=[];
+  const runModel=(a,lane)=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);const w=lane==='head'&&w2ok?W2.wk:W1.wk;const t0=performance.now();
+    pend[id]=[m=>{perf.push({lane:lane||'full',sec:+(a.length/16000).toFixed(1),ms:Math.round(performance.now()-t0)});if(perf.length>400)perf.shift();ok(m)},ko];w.postMessage({type:'run',id,audio:c},[c.buffer])});
   let dec=new TQ.TextCTCDecoder(vocab,Object.keys(vocab).length);
-  const win=async a=>{
-    const t=await runModel(a);const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
+  const win=async(a,lane)=>{
+    const t=await runModel(a,lane);const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
     return{text:dec.decode(t.data,T,V).text,lp:{data:t.data,T,V},ms:t.ms};
   };
-  const asr=async a=>{
-    const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a);
+  const asr=async(a,lane)=>{
+    const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a,lane);
     const texts=[];for(let s=0;s<a.length;s+=H){texts.push(await win(a.subarray(s,Math.min(a.length,s+W))));if(s+W>=a.length)break}
     return{text:TQ.stitchTranscripts(texts.map(x=>x.text)),lp:null};
   };
@@ -369,7 +374,7 @@ async function check(raw,final,extra){
   $('#heard').innerHTML=raw?`Entendu : <span class="ar">${esc(raw.slice(-160))}</span>`:'';
   if(done)return;
   if(raw&&!/[؀-ۿ]/.test(raw)){setStatus('Le texte reçu n\'est pas en arabe.');return}
-  const heard=mq(raw).replace(/[ً-ٰٟ]/g,'').split(/\s+/).filter(w=>/[ء-ي]/.test(w));
+  const heard=(raw).replace(/[ً-ٰٟ]/g,'').split(/\s+/).filter(w=>/[ء-ي]/.test(w));
   if(!heard.length){if(final){res={st:words.map(()=>'miss'),ins:0};finish(0,false)}else{res=null;renderVerse()}return}
   if(final&&extra&&window.__tq){
     const ref=refWords(),T=window.__tq;
@@ -457,18 +462,20 @@ function capture(){
   chunks=[];rawChunks=[];recBase=0;rawBase=0;rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;ipos=0;sess=[];sessT=[];prov='';vStart=0;vStartSample=0;spanStart=0;committed=[];spanW=[];headP=0;lastHead=0;lastFull=0;fullCs=null;seeking=mode==='memo'&&!queue&&$('#seek').checked;seekFrom=0;finalPending=false;capturing=true;
   setStatus(seeking?'Récitez n\'importe quel passage : je cherche où vous en êtes…':asr?'J\'écoute… récitez, l\'application suit les versets.':'J\'écoute… (le modèle finit de se charger)');
   clearInterval(tick);tick=setInterval(()=>{
-    if(!capturing||!asr||busy||!heardVoice)return;
-    if(seeking){if(recLen-lastFull>SR*1.5)seek();return}
-    const n=refWords()?refWords().words.length:0;
-    if(recLen-lastFull>SR*2.5||(n&&headP>=n&&recLen-lastFull>SR*0.6))run(false);   // vérification complète du verset
-    else if(recLen-lastHead>SR*0.35)runHead();                                       // tête de lecture rapide
-  },120);
+    if(!capturing||!asr||!heardVoice)return;
+    if(seeking){if(!busy&&recLen-lastFull>SR*1.5)seek();return}
+    const n=refWords()?refWords().words.length:0,quiet=recLen/SR*1000-lastVoice;
+    // vérification complète du verset : régulièrement, en fin de verset, ou dès une pause
+    if(!busy&&(recLen-lastFull>SR*3||(n&&headP>=n&&recLen-lastFull>SR*0.5)||(quiet>700&&recLen-lastFull>SR*0.8)))run(false);
+    // tête de lecture rapide, en parallèle sur son propre moteur
+    if(!busyHead&&recLen-lastHead>SR*0.3)runHead();
+  },100);
 }
 function wav(a){const b=new ArrayBuffer(44+a.length*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');d.setUint32(4,36+a.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,SR,true);d.setUint32(28,SR*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,a.length*2,true);for(let i=0;i<a.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,a[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
 let lastUrl=null;
 function showReplay(a){if(!a||a.length<SR*0.3)return;if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(wav(a));const el=$('#replay');el.src=lastUrl;$('#replayBox').hidden=false}
 function endCapture(){if(!capturing)return;capturing=false;clearInterval(tick);finalPending=true;if(!busy)run(true)}
-const cleanW=w=>mq(w).replace(/[ً-ٰٟ]/g,'');
+const cleanW=w=>w.replace(/[\u064B-\u065F\u0670]/g,'');
 const BSM=['بسم','الله','الرحمن','الرحيم'];
 function goodW(e,h){const st=window.__tq.TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'}
 /* au premier verset d'une sourate (sauf Al-Fatiha et At-Tawba), la Basmala récitée avant n'est pas une faute */
@@ -490,13 +497,15 @@ async function transcribeSpan(){
   else spanW=(out.text||'').split(/\s+/).filter(Boolean).map((w,i,a)=>({w,at:spanStart+Math.round(i/a.length*seg.length)}));
 }
 /* tête de lecture rapide : seulement les 4 dernières secondes, pour faire avancer le mot vert */
+let busyHead=false;
 async function runHead(){
-  busy=true;lastHead=recLen;
+  busyHead=true;lastHead=recLen;const key0=Q[S].id+':'+(V+1);
   try{
-    const end=recLen,s0=Math.max(spanStart,end-SR*4);if(end-s0<SR*0.5)return;
+    const end=recLen,s0=Math.max(spanStart,end-SR*3);if(end-s0<SR*0.5)return;
     const raw16=await hqRange(s0,end);
     if(window.__tq&&!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:Math.max(0.006,noise*3,vAvg*0.2),minVoicedMs:200}))return;
-    const out=await asr(prep(raw16));if(!out.lp||!window.__tq)return;
+    const out=await asr(prep(raw16),'head');if(!out.lp||!window.__tq)return;
+    if(key0!==Q[S].id+':'+(V+1)||done)return;   // le verset a changé pendant l'analyse
     const ref=refWords();if(!ref)return;const C=ref.words,TQ=window.__tq.TQ;
     const good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
     let p=headP;const tw=window.__tq.timed(out.lp).map(o=>cleanW(o.w)).filter(w=>/[\u0621-\u064A]/.test(w));
@@ -504,7 +513,7 @@ async function runHead(){
       for(let j=Math.max(0,p-3);j<Math.min(C.length,p+5);j++)if(good(C[j],w)){if(j+1>p)p=j+1;break}}
     if(p>headP){headP=p;showHead()}
   }catch(e){console.warn(e)}
-  finally{busy=false;if(finalPending)run(true)}
+  finally{busyHead=false}
 }
 function showHead(){
   const ref=refWords();if(!ref||done)return;
@@ -591,7 +600,7 @@ function follow(final){
   else offCount=0;
   const quiet=recLen/SR*1000-lastVoice;
   const le=r.words.find(w=>w.expectedIndex===n0-1&&okish(w));
-  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];return{fast:finalJ(heard.slice(0,le.recognizedIndex+1)),next:nx?nx.at:recLen,final}}
+  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];const seed=refs[1]?refs[1].words.map(()=>''):null;if(seed)for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===1&&entryStatus(w,false)==='ok')seed[w.expectedIndex-n0]='ok';return{fast:finalJ(heard.slice(0,le.recognizedIndex+1)),next:nx?nx.at:recLen,final,seed}}
   if(final)return{fast:finalJ(heard),next:recLen,final};
   // affichage en direct du verset en cours (tête de lecture)
   // le verset en cours est jugé contre ses propres mots (évite de confondre avec un verset qui se répète plus loin)
@@ -605,7 +614,7 @@ function follow(final){
 async function closeVerse(c){
   res=c.fast;renderVerse();
   // le verset suivant commence au son du premier mot qui lui appartient (petite marge avant)
-  spanStart=Math.max(0,c.next-SR*0.25);committed=[];spanW=[];
+  spanStart=Math.max(0,c.next-SR*0.45);committed=[];spanW=[];
   c.more=endVerse(c.fast.score,c.final&&spanStart>=recLen-SR*0.4,false,c.skipped);
   // verset(s) sauté(s) entre les deux : notés à revoir
   for(let k=0;c.more&&k<(c.skip||0);k++){res={st:words.map(()=>'miss'),score:0,ins:0,cs:[],info:{}};renderVerse();c.more=endVerse(0,false,false,true)}

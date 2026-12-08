@@ -47,7 +47,7 @@ for (const sc of SC) {
   if (await page.evaluate(() => document.querySelector('#mic').classList.contains('on'))) await page.click('#mic');   // fin : on arrête
   await page.waitForFunction(() => !document.querySelector('#mic').classList.contains('on'), null, { timeout: 60000 }).catch(() => {});
   await page.waitForTimeout(1500);
-  const d = await page.evaluate(() => ({ hist: window.__hist, ev: window.__events, start: window.__playStart, found: window.__found || null }));
+  const d = await page.evaluate(() => ({ hist: window.__hist, ev: window.__events, start: window.__playStart, found: window.__found || null, perf: window.__perf || [] }));
   await ctx.close();
 
   // --- vérifications ---
@@ -74,7 +74,8 @@ for (const sc of SC) {
       const e = evs.find(e => e.head >= i + 1); if (e && d.start) lags.push((e.t - end) / 1000);
     });
   }
-  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots)`;
+  const pf = lane => { const a = d.perf.filter(x => x.lane === lane); return a.length ? `${lane} ${a.length}× médiane ${med(a.map(x => x.ms))} ms pour ${med(a.map(x => x.sec))} s` : `${lane} —`; };
+  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur : ${pf('head')} ; ${pf('full')}`;
   console.log('\n' + line); checks.forEach(c => console.log('   ' + c));
   console.log('   versets : ' + d.hist.map(h => `${h.key}=${h.score}%${h.skipped ? '(sauté)' : ''}`).join(' '));
   report.push(line, ...checks.map(c => '- ' + c), '');
