@@ -99,6 +99,7 @@ jobs:
           cp node_modules/@capacitor/core/dist/capacitor.js www/
 
       - name: Banc de tests (8 scénarios réels, processeur ralenti comme un téléphone)
+        timeout-minutes: 30
         run: |
           mkdir -p audio
           for v in 001001 001002 001003 001004 001005 001006 001007 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Alafasy_$v.mp3 https://everyayah.com/data/Alafasy_128kbps/$v.mp3 || true; done
@@ -106,6 +107,7 @@ jobs:
           for v in 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Minshawy_$v.mp3 https://everyayah.com/data/Minshawy_Murattal_128kbps/$v.mp3 || true; done
           ls audio | wc -l
           npm install --no-save playwright@1.49.1 onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
+          node test/perf.mjs
           node test/make-audio.mjs audio bench
           THROTTLE=3 node test/bench.mjs bench
         env:
@@ -120,6 +122,10 @@ jobs:
       - name: Préparer le projet Android
         run: |
           npx cap add android
+          # plusieurs cœurs pour le modèle : la page doit être « isolée » (en-têtes COOP/COEP sur le serveur interne)
+          F=node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
+          sed -i 's#tempResponseHeaders.put("Cache-Control", "no-cache");#tempResponseHeaders.put("Cache-Control", "no-cache"); tempResponseHeaders.put("Cross-Origin-Opener-Policy", "same-origin"); tempResponseHeaders.put("Cross-Origin-Embedder-Policy", "credentialless");#' $F
+          grep -c "Cross-Origin-Embedder-Policy" $F
           sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n\n    <application#' android/app/src/main/AndroidManifest.xml
           npx cap sync android
           grep -n "RECORD_AUDIO" android/app/src/main/AndroidManifest.xml

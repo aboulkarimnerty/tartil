@@ -11,10 +11,10 @@ const SC = JSON.parse(fs.readFileSync(`${B}/scenarios.json`));
 let current = null;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
-  if (req.url.startsWith('/__test.wav')) { res.writeHead(200, { 'Content-Type': 'audio/wav' }); return fs.createReadStream(`${B}/${current}.wav`).pipe(res); }
+  if (req.url.startsWith('/__test.wav')) { res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }); return fs.createReadStream(`${B}/${current}.wav`).pipe(res); }
   const f = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
+  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }); fs.createReadStream(f).pipe(res);
 }).listen(8770);
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
 
@@ -45,9 +45,10 @@ for (const sc of SC) {
   await page.click('#mic');
   await page.waitForTimeout(sc.duree * 1000 + 2500);
   if (await page.evaluate(() => document.querySelector('#mic').classList.contains('on'))) await page.click('#mic');   // fin : on arrête
-  await page.waitForFunction(() => !document.querySelector('#mic').classList.contains('on'), null, { timeout: 60000 }).catch(() => {});
-  await page.waitForTimeout(1500);
-  const d = await page.evaluate(() => ({ hist: window.__hist, ev: window.__events, start: window.__playStart, found: window.__found || null, perf: window.__perf || [] }));
+  await page.waitForFunction(() => window.__idle && window.__idle(), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const d = await Promise.race([page.evaluate(() => ({ hist: window.__hist, ev: window.__events, start: window.__playStart, found: window.__found || null, perf: window.__perf || [], threads: window.__threads || [] })), new Promise(r => setTimeout(() => r({ hist: [], ev: [], start: 0, found: null, perf: [], threads: [], hung: true }), 20000))]);
+  if (d.hung) errs.push('PAGE BLOQUÉE');
   await ctx.close();
 
   // --- vérifications ---
@@ -75,7 +76,7 @@ for (const sc of SC) {
     });
   }
   const pf = lane => { const a = d.perf.filter(x => x.lane === lane); return a.length ? `${lane} ${a.length}× médiane ${med(a.map(x => x.ms))} ms pour ${med(a.map(x => x.sec))} s` : `${lane} —`; };
-  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur : ${pf('head')} ; ${pf('full')}`;
+  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur (${d.threads.join('+')} cœurs) : ${pf('head')} ; ${pf('full')}`;
   console.log('\n' + line); checks.forEach(c => console.log('   ' + c));
   for (const h of d.hist) if (h.score < 85 || h.skipped) console.log(`   ⚠ ${h.key} attendu « ${h.ref} » · entendu « ${h.heard} » · mots ${h.st.join(',')}`);
   console.log('   versets : ' + d.hist.map(h => `${h.key}=${h.score}%${h.skipped ? '(sauté)' : ''}`).join(' '));

@@ -100,6 +100,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .status b{font-size:20px}
 .heard{font-size:14px;color:var(--mute);margin-top:4px;min-height:1.4em;overflow-wrap:anywhere}
 .heard .ar{font-size:18px}
+.toast{margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--mask);font-size:15px}.toast .ar{font-size:20px;color:var(--bad)}
 .replay{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;color:var(--mute);margin-top:6px}.replay audio{height:36px;max-width:100%}
 .nav{display:flex;gap:8px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
@@ -115,7 +116,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 </style>
   <div class="ctl">
     <button class="mic" id="mic" aria-label="Commencer la récitation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div><div id="replayBox" class="replay" hidden><span>Réécouter la séance (son reçu par le modèle) :</span> <audio id="replay" controls preload="auto"></audio></div></div>
+    <div><div class="lvl" aria-hidden="true"><i id="lvl"></i></div><div class="status" id="status">Récitez le verset avec le micro ou le clavier.</div><div class="heard" id="heard"></div><div id="toast" class="toast" hidden></div><div id="replayBox" class="replay" hidden><span>Réécouter la séance (son reçu par le modèle) :</span> <audio id="replay" controls preload="auto"></audio></div></div>
     <div class="nav"><button id="prev" aria-label="Verset précédent">→ Préc.</button><button id="next" aria-label="Verset suivant">Suiv. ←</button></div>
   </div>
   <div class="kbd">
@@ -174,20 +175,22 @@ try{
   const [vocab,verses,tokens]=await Promise.all(['vocab','verses','tokens'].map(f=>fetch(`models/tilawi/${f}.json`).then(r=>r.json())));
   // deux moteurs indépendants (le téléphone a 8 cœurs) : l'un pour la tête de lecture, l'autre pour la vérification
   let nid=0;const pend={};
-  const mkWorker=onProg=>{const wk=new Worker('asr-worker.js');const ready=new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress'){if(onProg)onProg(m.pc)}else if(m.type==='ready')ok();else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load'})});return{wk,ready}};
-  const W1=mkWorker(prog);await W1.ready;let W2=null,w2ok=false;
-  setTimeout(()=>{W2=mkWorker(null);W2.ready.then(()=>{w2ok=true}).catch(e=>console.warn('2e moteur indisponible',e))},500);
+  const mkWorker=(onProg,threads)=>{const wk=new Worker('asr-worker.js');const ready=new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress'){if(onProg)onProg(m.pc)}else if(m.type==='ready'){(window.__threads=window.__threads||[]).push(m.threads||1);ok()}else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load',threads})});return{wk,ready}};
+  // cœurs : 8 sur l'A35 (4 rapides) → 2 pour la tête de lecture, 2 pour la vérification
+  const hc=navigator.hardwareConcurrency||4,thr=hc>=8?2:hc>=4?2:1;
+  const W1=mkWorker(prog,thr);await W1.ready;let W2=null,w2ok=false;
+  setTimeout(()=>{W2=mkWorker(null,thr);W2.ready.then(()=>{w2ok=true}).catch(e=>console.warn('2e moteur indisponible',e))},500);
   const perf=window.__perf=[];
-  const runModel=(a,lane)=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);const w=lane==='head'&&w2ok?W2.wk:W1.wk;const t0=performance.now();
-    pend[id]=[m=>{perf.push({lane:lane||'full',sec:+(a.length/16000).toFixed(1),ms:Math.round(performance.now()-t0)});if(perf.length>400)perf.shift();ok(m)},ko];w.postMessage({type:'run',id,audio:c},[c.buffer])});
+  const runModel=(a,lane,start)=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);const w=lane==='head'&&w2ok?W2.wk:W1.wk;const t0=performance.now();
+    pend[id]=[m=>{perf.push({lane:lane||'full',sec:+(a.length/16000).toFixed(1),ms:Math.round(performance.now()-t0)});if(perf.length>400)perf.shift();ok(m)},ko];w.postMessage({type:'run',id,audio:c,start},[c.buffer])});
   let dec=new TQ.TextCTCDecoder(vocab,Object.keys(vocab).length);
-  const win=async(a,lane)=>{
-    const t=await runModel(a,lane);const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
+  const win=async(a,lane,start)=>{
+    const t=await runModel(a,lane,start);const[,T,V]=t.dims;if(dec.getBlankId()!==V-1)dec=new TQ.TextCTCDecoder(vocab,V-1);
     return{text:dec.decode(t.data,T,V).text,lp:{data:t.data,T,V},ms:t.ms};
   };
-  const asr=async(a,lane)=>{
-    const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a,lane);
-    const texts=[];for(let s=0;s<a.length;s+=H){texts.push(await win(a.subarray(s,Math.min(a.length,s+W))));if(s+W>=a.length)break}
+  const asr=async(a,lane,start)=>{
+    const SR=16000,W=SR*20,H=SR*16;if(a.length<=SR*24)return win(a,lane,start);
+    const texts=[];for(let s=0;s<a.length;s+=H){texts.push(await win(a.subarray(s,Math.min(a.length,s+W)),lane,start==null?null:start+s));if(s+W>=a.length)break}
     return{text:TQ.stitchTranscripts(texts.map(x=>x.text)),lp:null};
   };
   const refs={};
@@ -332,14 +335,15 @@ function setStatus(t){$('#status').innerHTML=t}
 /* ---------- progrès ---------- */
 let dirty=new Set(),saveT=null;
 function persist(keys){try{localStorage.setItem('tartil',JSON.stringify(P))}catch(e){}keys.forEach(k=>dirty.add(k));clearTimeout(saveT);saveT=setTimeout(flush,1500)}
-function record(score,skipped){
-  const id=Q[S].id,p=P[id][V+1]||{b:0,d:0,n:0,best:0};
+function record(score,skipped){recordFor(S,V,score,res&&res.st,skipped)}
+function recordFor(si,vi,score,st,skipped){
+  const id=Q[si].id,p=P[id][vi+1]||{b:0,d:0,n:0,best:0};
   p.b=score>=.9?Math.min(p.b+1,5):score>=.6?Math.max(p.b,1):1;p.d=today()+INT[p.b];p.n++;p.best=Math.max(p.best,Math.round(score*100));p.t=Date.now();
   // mots à revoir (erreurs et oublis de la dernière récitation)
-  const m=skipped?[-1]:(res&&res.st?res.st.map((x,i)=>x==='bad'||x==='miss'?i:-2).filter(i=>i>=0):[]);
+  const m=skipped?[-1]:(st?st.map((x,i)=>x==='bad'||x==='miss'?i:-2).filter(i=>i>=0):[]);
   if(m.length){p.m=m;p.mt=Date.now()}else{delete p.m;delete p.mt}
-  P[id][V+1]=p;const t=today();if(!P.meta.days.includes(t)){P.meta.days.push(t);P.meta.days=P.meta.days.slice(-120)}
-  persist([String(id),'meta']);renderVerse();
+  P[id][vi+1]=p;const t=today();if(!P.meta.days.includes(t)){P.meta.days.push(t);P.meta.days=P.meta.days.slice(-120)}
+  persist([String(id),'meta']);if(si===S&&vi===V)renderVerse();
 }
 function finish(score,auto,manual){
   if(done)return;done=true;record(score);
@@ -460,8 +464,10 @@ async function openMic(){
 function closeMic(){capturing=false;clearInterval(tick);lvlTarget=0;try{proc&&proc.disconnect();[hp,lp1,lp2].forEach(n=>n&&n.disconnect());src&&src.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());stream=actx=proc=src=null}
 let offCount=0,sess=[],sessT=[],vStart=0,vStartSample=0,spanStart=0,committed=[],spanW=[],headP=0,lastHead=0,lastFull=0,fullCs=null,seeking=false,seekFrom=0;
 window.__prep=a=>prep(a);window.__dbgRec=()=>({rec:+(recLen/SR).toFixed(2),raw:+(rawChunks.reduce((x,c)=>x+c.length,0)/rawRate).toFixed(2),rawRate,ctxRate:actx&&actx.sampleRate,chunks:rawChunks.length,chunkLen:rawChunks[0]&&rawChunks[0].length,mode:proc&&proc.constructor.name});
+window.__idle=()=>!busy&&!busyHead&&!listening&&!verifyQ.length;
 function pendingWords(){return committed.length+spanW.length}
 function capture(){
+  window.__capDelta=window.__playStart?(performance.now()-window.__playStart)/1000:0;
   chunks=[];rawChunks=[];recBase=0;rawBase=0;rawRate=actx?actx.sampleRate:48000;recLen=0;heardVoice=false;sm=0;peakV=0;vAvg=0;vN=0;noise=0.004;capStart=performance.now();lastRunLen=0;ipos=0;sess=[];sessT=[];prov='';vStart=0;vStartSample=0;spanStart=0;committed=[];spanW=[];headP=0;lastHead=0;lastFull=0;fullCs=null;seeking=mode==='memo'&&!queue&&$('#seek').checked;seekFrom=0;finalPending=false;capturing=true;
   setStatus(seeking?'Récitez n\'importe quel passage : je cherche où vous en êtes…':asr?'J\'écoute… récitez, l\'application suit les versets.':'J\'écoute… (le modèle finit de se charger)');
   clearInterval(tick);tick=setInterval(()=>{
@@ -471,7 +477,7 @@ function capture(){
     // vérification complète du verset : régulièrement, en fin de verset, ou dès une pause
     if(!busy&&(recLen-lastFull>SR*3||(n&&headP>=n&&recLen-lastFull>SR*0.5)||(quiet>700&&recLen-lastFull>SR*0.8)))run(false);
     // tête de lecture rapide, en parallèle sur son propre moteur
-    if(!busyHead&&recLen-lastHead>SR*0.3)runHead();
+    if(!busyHead&&recLen-lastHead>SR*0.25)runHead();
   },100);
 }
 function wav(a){const b=new ArrayBuffer(44+a.length*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');d.setUint32(4,36+a.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,SR,true);d.setUint32(28,SR*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,a.length*2,true);for(let i=0;i<a.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,a[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
@@ -495,28 +501,51 @@ async function transcribeSpan(){
   const raw16=await hqRange(spanStart,end);
   const vth=Math.max(0.006,noise*3,vAvg*0.2);
   if(window.__tq&&!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:vth,minVoicedMs:250})){spanW=[];return}   // pas d'analyse sur du silence
-  const seg=trimEnd(prep(raw16)),out=await asr(seg);
+  const seg=trimEnd(prep(raw16)),out=await asr(seg,'full',spanStart);
   if(out.lp&&window.__tq){const tw=window.__tq.timed(out.lp);spanW=tw.map(o=>({w:o.w,at:spanStart+Math.round(o.f/o.T*seg.length)}))}
   else spanW=(out.text||'').split(/\s+/).filter(Boolean).map((w,i,a)=>({w,at:spanStart+Math.round(i/a.length*seg.length)}));
 }
 /* tête de lecture rapide : seulement les 4 dernières secondes, pour faire avancer le mot vert */
 let busyHead=false;
 async function runHead(){
-  busyHead=true;lastHead=recLen;const key0=Q[S].id+':'+(V+1);
+  busyHead=true;lastHead=recLen;const key0=Q[S].id+':'+(V+1),hl={t:performance.now(),rec:recLen/SR};(window.__headLog=window.__headLog||[]).push(hl);if(window.__headLog.length>300)window.__headLog.shift();
   try{
-    const end=recLen,s0=Math.max(spanStart,end-SR*3);if(end-s0<SR*0.5)return;
-    const raw16=await hqRange(s0,end);
-    if(window.__tq&&!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:Math.max(0.006,noise*3,vAvg*0.2),minVoicedMs:200}))return;
-    const out=await asr(prep(raw16),'head');if(!out.lp||!window.__tq)return;
+    const end=recLen,s0=Math.max(spanStart,end-SR*2.5);if(end-s0<SR*0.5)return;
+    const raw16=await hqRange(s0,end);hl.hq=Math.round(performance.now()-hl.t);
+    if(window.__tq&&!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:Math.max(0.006,noise*3,vAvg*0.2),minVoicedMs:200})){hl.silent=1;return}
+    const out=await asr(prep(raw16),'head',s0);hl.asr=Math.round(performance.now()-hl.t);if(!out.lp||!window.__tq)return;
     if(key0!==Q[S].id+':'+(V+1)||done)return;   // le verset a changé pendant l'analyse
     const ref=refWords();if(!ref)return;const C=ref.words,TQ=window.__tq.TQ;
     const good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
-    let p=headP;const tw=window.__tq.timed(out.lp).map(o=>cleanW(o.w)).filter(w=>/[\u0621-\u064A]/.test(w));
-    for(const w of headP===0?dropBasmala(tw,x=>x):tw){
-      for(let j=Math.max(0,p-3);j<Math.min(C.length,p+5);j++)if(good(C[j],w)){if(j+1>p)p=j+1;break}}
-    if(p>headP){headP=p;showHead()}
+    let p=headP,lastCur=-1;
+    let tw=window.__tq.timed(out.lp).map(o=>({w:cleanW(o.w),at:s0+Math.round(o.f/o.T*raw16.length)})).filter(o=>/[\u0621-\u064A]/.test(o.w));
+    if(headP===0)tw=dropBasmala(tw,o=>o.w);
+    tw.forEach((o,k)=>{for(let j=Math.max(0,p-3);j<Math.min(C.length,p+5);j++)if(good(C[j],o.w)){if(j+1>p)p=j+1;if(j>=C.length-2)lastCur=k;break}});
+    hl.from=headP;if(p>headP){headP=p;showHead()}hl.to=headP;hl.end=Math.round(performance.now()-hl.t);
+    // verset entendu en entier + début du suivant entendu : on passe tout de suite au suivant (la vérification suit en arrière-plan)
+    if(headP>=C.length&&listening&&$('#chain').checked){
+      const nk=keyAt(1),nr=nk&&window.__tq.ref(Q[nk.s].id+':'+(nk.v+1));
+      if(nr&&nr.words.length){let nw=nr.words;
+        let rest=tw.slice(lastCur+1);if(nk.v===0&&Q[nk.s].id!==1&&Q[nk.s].id!==9)rest=stripBsm(rest,o=>o.w);
+        const need=Math.min(2,nw.length);let m=0,first=null;
+        for(const o of rest){if(m<nw.length&&good(nw[m],o.w)){if(!m)first=o;m++}else if(m)break}
+        if(m>=need&&first)headTransition(first.at,m);
+      }
+    }
   }catch(e){console.warn(e)}
   finally{busyHead=false}
+}
+function headTransition(nextAt,nMatched){
+  if(done||!listening)return;
+  const C=refWords().words;
+  const prov=mergeBest(fullCs?[...fullCs]:C.map(()=>'')).map((x,i)=>x&&x!=='miss'?x:(i<headP?'ok':'miss'));
+  const it={s:S,v:V,from:spanStart,to:nextAt,best:bestCs?[...bestCs]:null};
+  res=projectCs(prov,true,0);renderVerse();
+  spanStart=Math.max(0,nextAt-SR*0.45);committed=[];spanW=[];
+  const more=endVerse(res.score,false,false,false,true);
+  verifyQ.push(it);
+  fullCs=null;lastHead=0;offCount=0;lastFull=recLen;
+  if(more){headP=nMatched;bestCs=null;showHead()}
 }
 function showHead(){
   const ref=refWords();if(!ref||done)return;
@@ -531,7 +560,7 @@ async function seek(){
     const s0=Math.max(seekFrom,end-SR*12);if(end-s0<SR*2)return;
     const raw16=await hqRange(s0,end);
     if(!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:Math.max(0.006,noise*3,vAvg*0.2),minVoicedMs:600}))return;
-    const out=await asr(prep(raw16)),txt=(out.text||'').trim();
+    const out=await asr(prep(raw16),'full',s0),txt=(out.text||'').trim();
     $('#heard').innerHTML=txt?`Entendu : <span class="ar">${esc(txt.slice(-160))}</span>`:'';
     // la Basmala ouvre presque toutes les sourates : on la met de côté et on attend assez de mots après elle
     let ws=txt.split(/\s+/).map(cleanW).filter(w=>/[\u0621-\u064A]/.test(w));
@@ -550,16 +579,43 @@ async function seek(){
   }catch(e){console.warn(e);setStatus('Recherche impossible pour le moment, choisissez la sourate et le verset.');seeking=false}
   finally{busy=false;if(finalPending)run(true)}
 }
+let verifyQ=[];
+const curKey=()=>Q[S].id+':'+(V+1);
+function stripBsm(list,get){let k=0;while(k<list.length&&k<4&&goodW(BSM[k],get(list[k])))k++;return k>=3?list.slice(k):list}
+let toastT=null;
+function toast(html){const el=$('#toast');el.innerHTML=html;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{el.hidden=true},7000)}
+/* verset quitté par la tête de lecture : on le réécoute d'un bloc pour un verdict fiable, puis on note */
+async function verifyClosed(it){
+  try{
+    const T=window.__tq,key=Q[it.s].id+':'+(it.v+1),ref=T.ref(key);if(!ref)return;
+    const raw=await hqRange(Math.max(0,it.from),Math.min(recLen,it.to-SR*0.05)),seg=trimEnd(prep(raw)),out=await asr(seg,'full',it.from);
+    let hw=(out.lp?T.timed(out.lp).map(o=>o.w):(out.text||'').split(/\s+/)).map(cleanW).filter(w=>/[\u0621-\u064A]/.test(w));
+    if(it.v===0&&Q[it.s].id!==1&&Q[it.s].id!==9)hw=stripBsm(hw,x=>x);
+    const{cs,ins}=cleanStatuses(ref.words,hw,true),merged=cs.map((x,i)=>it.best&&it.best[i]==='ok'?'ok':x);
+    const dw=tokenize(Q[it.s].v[it.v]),link=linkWords(dw,ref.words);
+    const st=link.map(ix=>ix.reduce((a,i)=>RANK[merged[i]]>RANK[a]?merged[i]:a,''));
+    const score=st.filter(x=>x==='ok').length/dw.length;
+    recordFor(it.s,it.v,score,st,false);
+    if(window.__hist){const h=[...window.__hist].reverse().find(h=>h.key===key&&h.pending);if(h){h.score=Math.round(score*100);h.st=st;h.pending=false;h.heard=hw.join(' ')}}
+    const bad=st.map((x,i)=>x==='bad'||x==='miss'?i:-1).filter(i=>i>=0);
+    toast(bad.length?`Verset ${it.v+1} : <b>${bad.length} erreur${bad.length>1?'s':''}</b> — <span class="ar">${bad.map(i=>esc(dw[i].d)).join(' · ')}</span>`:`Verset ${it.v+1} : <b>${Math.round(score*100)} %</b> ✓`);
+  }catch(e){console.warn(e)}
+}
 async function run(final){
   if(!asr){if(final){setStatus('Le modèle se charge encore…');waitModel.then(()=>run(true))}return}
   busy=true;
   try{
     ipos=recLen;lastFull=recLen;
+    // d'abord le verdict des versets déjà quittés
+    if(verifyQ.length)await verifyClosed(verifyQ.shift());
     for(let k=0;k<6;k++){
+      const key0=curKey();
       await transcribeSpan();
+      if(key0!==curKey())break;   // la tête de lecture est passée au verset suivant pendant l'analyse
       const c=follow(final);if(!c)break;
       await closeVerse(c);if(!c.more)break;
     }
+    if(final)while(verifyQ.length)await verifyClosed(verifyQ.shift());
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final)run(true)}
 }
@@ -629,11 +685,11 @@ async function closeVerse(c){
   if(c.more&&c.seed){bestCs=c.seed;let k=0;while(k<c.seed.length&&c.seed[k]==='ok')k++;headP=k}
 }
 /* clôt le verset en cours ; renvoie true si l'écoute continue sur le verset suivant */
-function endVerse(score,stopping,quietEnd,skipped){
-  if(done)return false;done=true;record(score,skipped);
+function endVerse(score,stopping,quietEnd,skipped,pending){
+  if(done)return false;done=true;if(!pending)record(score,skipped);
   const pct=Math.round(score*100),ok=res&&res.st?res.st.filter(x=>x==='ok').length:0,n=words.length,key=Q[S].id+':'+(V+1);
-  if(window.__hist)window.__hist.push({key,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped,heard:window.__lastHeardTxt||'',ref:(refWords()||{words:[]}).words.join(' ')});
-  const msg=skipped?`Verset ${V+1} : <b>sauté</b> (noté à revoir)`:`Verset ${V+1} : <b>${pct} %</b> (${ok}/${n})${res&&res.ins?` · ${res.ins} mot${res.ins>1?'s':''} en trop`:''}`;
+  if(window.__hist)window.__hist.push({key,pending:!!pending,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped,heard:window.__lastHeardTxt||'',ref:(refWords()||{words:[]}).words.join(' ')});
+  const msg=pending?`Verset ${V+1} ✓`:skipped?`Verset ${V+1} : <b>sauté</b> (noté à revoir)`:`Verset ${V+1} : <b>${pct} %</b> (${ok}/${n})${res&&res.ins?` · ${res.ins} mot${res.ins>1?'s':''} en trop`:''}`;
   const lastOfAll=!queue&&S===Q.length-1&&V===Q[S].v.length-1;
   if(listening&&!stopping&&$('#chain').checked&&!lastOfAll&&!(queue&&qi>=queue.length-1)){
     const prevMsg=msg;go(1);setStatus(prevMsg+' — continuez avec le verset '+(V+1)+'.');return true;

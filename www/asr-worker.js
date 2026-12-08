@@ -1,12 +1,13 @@
 // Tâche séparée : le modèle Tilawi tourne ici pour ne jamais bloquer le micro ni l'écran.
 importScripts('lib/ort.wasm.min.js');
 ort.env.wasm.wasmPaths = new URL('lib/', self.location.href).href;
-ort.env.wasm.numThreads = 1;
+ort.env.wasm.numThreads = 1;   // ajusté au chargement : plusieurs cœurs si la page est isolée (COOP/COEP)
 let sess = null;
 self.onmessage = async (e) => {
   const m = e.data;
   try {
     if (m.type === 'load') {
+      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, m.threads || 1) : 1;
       const r = await fetch('models/tilawi/model.onnx');
       const total = +r.headers.get('Content-Length') || 88e6;
       const rd = r.body.getReader(); const parts = []; let got = 0, last = -1;
@@ -14,7 +15,7 @@ self.onmessage = async (e) => {
         const pc = Math.min(99, Math.round(got / total * 100)); if (pc !== last) { last = pc; self.postMessage({ type: 'progress', pc }); } }
       const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
       sess = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'] });
-      self.postMessage({ type: 'ready' });
+      self.postMessage({ type: 'ready', threads: ort.env.wasm.numThreads });
     } else if (m.type === 'run') {
       const a = m.audio, [n0, n1] = sess.inputNames, feeds = {};
       feeds[n0] = new ort.Tensor('float32', a, [1, a.length]);
