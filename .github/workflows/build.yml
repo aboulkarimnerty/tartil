@@ -114,6 +114,7 @@ jobs:
       - name: Banc de tests (8 scénarios réels, processeur ralenti comme un téléphone)
         timeout-minutes: 50
         run: |
+          (command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)) >/dev/null
           mkdir -p audio
           for v in 001001 001002 001003 001004 001005 001006 001007 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Alafasy_$v.mp3 https://everyayah.com/data/Alafasy_128kbps/$v.mp3 || true; done
           for v in 001001 001002 001003 001004 001005 001006 001007; do curl -sfL --retry 3 -o audio/Husary_$v.mp3 https://everyayah.com/data/Husary_128kbps/$v.mp3 || true; done
