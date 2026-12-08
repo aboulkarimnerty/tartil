@@ -568,11 +568,12 @@ async function runHead(){
           const need=Math.min(2,nw.length)+(full?0:1);
           // un seul mot suffit s'il suit immédiatement la fin du verset et qu'il est dit exactement
           const single=full&&best.j0===0&&best.m===1&&lastCur>=0&&best.i===0&&strongS(nw[0],first.w);
-          if((best.m>=need&&(best.j0===0||best.m>=2))||single){headTransition(at,best.j0+best.m);break}
+          const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
+          if((best.m>=need&&(best.j0===0||best.m>=2))||single||strong2){headTransition(Math.max(at,spanStart+SR*0.5),best.j0+best.m);break}
         }else{
           // la tête a pris du retard (téléphone lent) : la récitation est déjà plus loin, on rattrape
           const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
-          if((best.m>=Math.min(3,nw.length)||strong2)&&(!short||best.m===nw.length)){hl.jump=k;headJump(k,at,best.j0+best.m);break}
+          if((best.m>=Math.min(3,nw.length)||strong2)&&(!short||best.m===nw.length)){hl.jump=k;headJump(k,Math.max(at,spanStart+SR*0.5),best.j0+best.m,end);break}
         }
       }
     }
@@ -593,11 +594,11 @@ function headTransition(nextAt,nMatched,from0,shared,mid){
   return more;
 }
 /* rattrapage : plusieurs versets d'un coup ; chacun est vérifié en arrière-plan sur toute la portion entendue */
-function headJump(k,nextAt,nMatched){
+function headJump(k,nextAt,nMatched,endT){
   const from0=spanStart,n0=verifyQ.length;
   for(let i=0;i<k;i++){if(!headTransition(nextAt,i===k-1?nMatched:0,from0,true,i>0))break}
   // une seule analyse pour tous les versets dépassés (moins de calcul, et le découpage entre versets se fait par l'alignement)
-  const items=verifyQ.splice(n0);if(items.length)verifyQ.push({multi:items,from:from0,to:items[0].to,shared:true});
+  const items=verifyQ.splice(n0);if(items.length)verifyQ.push({multi:items,from:from0,to:Math.max(items[0].to,endT||0),shared:true});   // jusqu'à la fin de la fenêtre entendue : rien n'est coupé
 }
 function showHead(){
   const ref=refWords();if(!ref||done)return;
