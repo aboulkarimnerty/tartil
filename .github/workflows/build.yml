@@ -135,11 +135,20 @@ jobs:
           mkdir -p ~/.android
           cp debug.keystore ~/.android/debug.keystore
 
+      - name: Dépendances Android (cache, évite les refus « trop de requêtes » du dépôt Maven)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-tartil-v1-${{ hashFiles('package.json') }}
+          restore-keys: gradle-tartil-v1-
+
       - name: Construire l'APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon) || (sleep 120 && ./gradlew assembleDebug --no-daemon)
+          ./gradlew assembleDebug --no-daemon || (sleep 90 && ./gradlew assembleDebug --no-daemon) || (sleep 240 && ./gradlew assembleDebug --no-daemon) || (sleep 400 && ./gradlew assembleDebug --no-daemon)
 
       - name: Renommer l'APK
         run: |
