@@ -185,8 +185,10 @@ try{
   const mkWorker=(onProg,threads)=>{const wk=new Worker('asr-worker.js');const ready=new Promise((ok,ko)=>{wk.onmessage=e=>{const m=e.data;if(m.type==='progress'){if(onProg)onProg(m.pc)}else if(m.type==='ready'){(window.__threads=window.__threads||[]).push(m.threads||1);ok()}else if(m.type==='error'&&m.id==null)ko(new Error(m.message));else if(m.id!=null&&pend[m.id]){const p=pend[m.id];delete pend[m.id];m.type==='error'?p[1](new Error(m.message)):p[0](m)}};wk.postMessage({type:'load',threads})});return{wk,ready}};
   // cœurs : 8 sur l'A35 (4 rapides) → 2 pour la tête de lecture, 2 pour la vérification
   const hc=navigator.hardwareConcurrency||4,thr=hc>=8?2:hc>=4?2:1;
-  const W1=mkWorker(prog,thr);await W1.ready;let W2=null,w2ok=false;
-  setTimeout(()=>{W2=mkWorker(null,thr);W2.ready.then(()=>{w2ok=true}).catch(e=>console.warn('2e moteur indisponible',e))},500);
+  // les deux moteurs chargent ensemble ; « prêt » seulement quand la tête de lecture a le sien (sinon elle attendrait derrière les vérifications)
+  const W1=mkWorker(prog,thr),W2=mkWorker(null,thr);let w2ok=false;
+  W2.ready.then(()=>{w2ok=true}).catch(e=>console.warn('2e moteur indisponible',e));
+  await W1.ready;await Promise.race([W2.ready.catch(()=>{}),new Promise(r=>setTimeout(r,25000))]);
   const perf=window.__perf=[];
   const runModel=(a,lane,start)=>new Promise((ok,ko)=>{const id=++nid;pend[id]=[ok,ko];const c=new Float32Array(a);const w=lane==='head'&&w2ok?W2.wk:W1.wk;const t0=performance.now();
     pend[id]=[m=>{perf.push({lane:lane||'full',sec:+(a.length/16000).toFixed(1),ms:Math.round(performance.now()-t0)});if(perf.length>400)perf.shift();ok(m)},ko];w.postMessage({type:'run',id,audio:c,start},[c.buffer])});
@@ -232,6 +234,8 @@ try{
     const ok=m&&TQ.arabicLetterCount(text)>=TQ.MIN_TRUSTED_LETTERS&&TQ.isTrustedChampion(m,text.replace(/ /g,'').length);
     return ok?{surah:m.surah,ayah:m.ayah,end:m.ayah_end??null,score:m.score}:null};
   const idle=()=>{if(window.__listening){setTimeout(idle,5000);return}getDb().catch(e=>console.warn('index du Coran',e))};setTimeout(idle,6000);
+  // échauffement : la première analyse est lente (compilation) ; on la fait avant que l'utilisateur récite
+  try{const z=new Float32Array(16000);await Promise.all([runModel(z,'head'),runModel(z,'full')]);perf.length=0}catch(e){}
   window.__tq={TQ,verses,ref,forced,stitch:TQ.stitchTranscripts,timed,locate};window.__asr=asr;window.dispatchEvent(new CustomEvent('asr-ready',{detail:asr}));
 }catch(e){console.error(e);window.dispatchEvent(new CustomEvent('asr-error',{detail:e&&e.message||e}))}
 </script>
@@ -573,7 +577,7 @@ async function runHead(){
         }else{
           // la tête a pris du retard (téléphone lent) : la récitation est déjà plus loin, on rattrape
           const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
-          if((best.m>=Math.min(3,nw.length)||strong2)&&(!short||best.m===nw.length)){hl.jump=k;headJump(k,Math.max(at,spanStart+SR*0.5),best.j0+best.m,end);break}
+          if(nw.length>=2&&(best.m>=3||strong2)){hl.jump=k;headJump(k,Math.max(at,spanStart+SR*0.5),best.j0+best.m,end);break}
         }
       }
     }
@@ -672,6 +676,8 @@ async function verifyClosed(it){
     let hw=(out.lp?T.timed(out.lp).map(o=>o.w):(out.text||'').split(/\s+/)).map(cleanW).filter(w=>/[\u0621-\u064A]/.test(w));
     const f0=list[0];if(f0.v===0&&Q[f0.s].id!==1&&Q[f0.s].id!==9)hw=stripBsm(hw,x=>x);
     const C=[],own=[];refs.forEach((r,k)=>r.words.forEach(w=>{C.push(w);own.push(k)}));
+    // le verset qui suit sert de « butée » à l'alignement : les mots entendus après la fin ne sont pas pris pour ceux du verset
+    {const l=list[list.length-1];let s2=l.s,v2=l.v+1;if(v2>=Q[s2].v.length){s2++;v2=0}const nr=Q[s2]&&T.ref(Q[s2].id+':'+(v2+1));if(nr)nr.words.slice(0,6).forEach(w=>{C.push(w);own.push(-1)})}
     const{cs}=cleanStatuses(C,hw,true);
     if(part){const fi=cs.findIndex(y=>y==='ok');for(let i=0;i<(fi<0?0:fi);i++)cs[i]=it.prov[i]||cs[i]}
     list.forEach((x,k)=>{
