@@ -79,17 +79,18 @@ for (const sc of SC) {
   need(errs.length === 0, `aucune erreur JavaScript${errs.length ? ' : ' + errs[0] : ''}`);
 
   // --- rapidité de la tête de lecture : délai entre la fin d'un mot et son passage au vert ---
-  const lags = [];
+  const lags = [], slow = [];
   for (const seg of sc.segments) {
     const evs = d.ev.filter(e => e.key === seg.key);
     seg.words.forEach((w, i) => {
       const end = (seg.words[i + 1] ? seg.words[i + 1].t : seg.start + seg.dur) * 1000 + d.start;
-      const e = evs.find(e => e.head >= i + 1); if (e && d.start) lags.push((e.t - end) / 1000);
+      const e = evs.find(e => e.head >= i + 1); if (e && d.start) { lags.push((e.t - end) / 1000); slow.push({ k: seg.key, i, w: w.w || '', lag: (e.t - end) / 1000 }); } else slow.push({ k: seg.key, i, w: w.w || '', lag: 99 });
     });
   }
   const pf = lane => { const a = d.perf.filter(x => x.lane === lane); return a.length ? `${lane} ${a.length}× médiane ${med(a.map(x => x.ms))} ms pour ${med(a.map(x => x.sec))} s` : `${lane} —`; };
   const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur (${d.threads.join('+')} cœurs, ${d.coi ? 'isolé' : 'NON isolé'}, ${d.ua || ''}) : ${pf('head')} ; ${pf('full')}`;
   console.log('\n' + line); checks.forEach(c => console.log('   ' + c));
+  console.log('   mots les plus lents : ' + slow.sort((a, b) => b.lag - a.lag).slice(0, 5).map(x => `${x.k}#${x.i + 1} ${x.lag === 99 ? 'jamais' : x.lag.toFixed(1) + ' s'}`).join(' · '));
   for (const h of d.hist) if (h.score < 85 || h.skipped) console.log(`   ⚠ ${h.key} attendu « ${h.ref} » · entendu « ${h.heard} » · mots ${h.st.join(',')}`);
   console.log('   versets : ' + d.hist.map(h => `${h.key}=${h.score}%${h.skipped ? '(sauté)' : ''}`).join(' '));
   report.push(line, ...checks.map(c => '- ' + c), '');

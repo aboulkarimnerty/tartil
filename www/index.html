@@ -307,6 +307,8 @@ function projectCs(cs,final,ins){
   words.link.forEach((ix,k)=>{if(ix.some(i=>cs[i]==='')&&ix.some(i=>cs[i]==='ok')&&!final)st[k]=''});
   return{st,score:st.filter(x=>x==='ok').length/words.length,ins:ins||0,cs,info:{}};
 }
+/* preuve forte qu'un mot du verset suivant a été dit (les versets très courts comme « الم » se confondent facilement) */
+function strongS(e,h){const a=sk(h||''),b=sk(e||'');return a===b||(b.length>=4&&lev(a,b)<=1&&a.length>=b.length-1)}
 function refWords(){const T=window.__tq,key=Q[S].id+':'+(V+1);return T&&T.ref(key)}
 function judgeHeard(heard,final,extra){
   const T=window.__tq,key=Q[S].id+':'+(V+1);
@@ -546,8 +548,8 @@ async function runHead(){
       const nk=keyAt(1),nr=nk&&window.__tq.ref(Q[nk.s].id+':'+(nk.v+1));
       if(nr&&nr.words.length){let nw=nr.words;
         let rest=tw.slice(lastCur+1);if(nk.v===0&&Q[nk.s].id!==1&&Q[nk.s].id!==9)rest=stripBsm(rest,o=>o.w);
-        const need=Math.min(2,nw.length);let m=0,first=null;
-        for(const o of rest){if(m<nw.length&&good(nw[m],o.w)){if(!m)first=o;m++}else if(m)break}
+        const need=Math.min(2,nw.length),short=nw.length<3;let m=0,first=null;
+        for(const o of rest){if(m<nw.length&&(short?strongS(nw[m],o.w):good(nw[m],o.w))){if(!m)first=o;m++}else if(m)break}
         if(m>=need&&first)headTransition(first.at,m);
       }
     }
@@ -687,11 +689,13 @@ function follow(final){
   const needK=k=>refs[k]?Math.min(k===1?2:3,refs[k].words.length):99;
   // la lecture est passée au verset suivant (ou au surlendemain : le suivant a été sauté)
   for(const k of[1,2]){
-    const hk=hitsK(k);if(refs.length<=k||hk.length<needK(k))continue;
+    if(refs.length<=k)continue;
+    const shortK=refs[k].words.length<3,hk=hitsK(k).filter(w=>!shortK||strongS(C[w.expectedIndex],heard[w.recognizedIndex]));if(hk.length<needK(k))continue;
+    if(shortK&&k===1&&!r.words.some(w=>w.expectedIndex===n0-1&&okish(w)&&w.recognizedIndex<Math.min(...hk.map(x=>x.recognizedIndex))))continue;
     const b=Math.min(...hk.map(w=>w.recognizedIndex));if(!(idx[b]>=0))break;
     const between=k===2?hitsK(1).length:0;if(k===2&&between>=needK(1))continue;
     if(k===2&&ownOnly(2).length<Math.min(3,refs[2].words.length))continue;   // saut du verset suivant : preuve stricte
-    const seed=refs[k].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===k&&entryStatus(w,false)==='ok')seed[w.expectedIndex-C.findIndex((_,i)=>own[i]===k)]='ok';
+    const seed=refs[k].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===k&&entryStatus(w,false)==='ok'&&(refs[k].words.length>=3||strongS(C[w.expectedIndex],heard[w.recognizedIndex])))seed[w.expectedIndex-C.findIndex((_,i)=>own[i]===k)]='ok';
     if(att0>=Math.max(1,0.6*n0)&&b>0)return{fast:finalJ(heard.slice(0,b)),next:idx[b],final,seed,skip:k-1};
     // rien (ou presque) du verset en cours n'a été dit : il est sauté
     const pre=b;  // mots entendus avant le verset suivant
@@ -704,7 +708,9 @@ function follow(final){
   else offCount=0;
   const quiet=recLen/SR*1000-lastVoice;
   const le=r.words.find(w=>w.expectedIndex===n0-1&&okish(w));
-  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];const seed=refs[1]?refs[1].words.map(()=>''):null;if(seed)for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===1&&entryStatus(w,false)==='ok')seed[w.expectedIndex-n0]='ok';return{fast:finalJ(heard.slice(0,le.recognizedIndex+1)),next:nx?nx.at:recLen,final,seed}}
+  if(le&&!hits.length&&(quiet>900||final)&&idx[le.recognizedIndex]>=0){const nx=objs[le.recognizedIndex+1];const seed=refs[1]?refs[1].words.map(()=>''):null;if(seed)for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===1&&entryStatus(w,false)==='ok'&&(refs[1].words.length>=3||strongS(C[w.expectedIndex],heard[w.recognizedIndex])))seed[w.expectedIndex-n0]='ok';return{fast:finalJ(heard.slice(0,le.recognizedIndex+1)),next:nx?nx.at:recLen,final,seed}}
+  // fin de séance : un ou deux restes de son (fin du verset précédent) ne valent pas une récitation de ce verset
+  if(final&&heard.length<=2&&!heard.some(h=>refs[0].words.some(e=>strongS(e,h)))){stopSession();setStatus('Séance terminée.');return null}
   if(final)return{fast:finalJ(heard),next:recLen,final};
   // affichage en direct du verset en cours (tête de lecture)
   // le verset en cours est jugé contre ses propres mots (évite de confondre avec un verset qui se répète plus loin)
