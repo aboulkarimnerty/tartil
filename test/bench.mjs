@@ -77,6 +77,7 @@ for (const sc of SC) {
   const pf = lane => { const a = d.perf.filter(x => x.lane === lane); return a.length ? `${lane} ${a.length}× médiane ${med(a.map(x => x.ms))} ms pour ${med(a.map(x => x.sec))} s` : `${lane} —`; };
   const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur : ${pf('head')} ; ${pf('full')}`;
   console.log('\n' + line); checks.forEach(c => console.log('   ' + c));
+  for (const h of d.hist) if (h.score < 85 || h.skipped) console.log(`   ⚠ ${h.key} attendu « ${h.ref} » · entendu « ${h.heard} » · mots ${h.st.join(',')}`);
   console.log('   versets : ' + d.hist.map(h => `${h.key}=${h.score}%${h.skipped ? '(sauté)' : ''}`).join(' '));
   report.push(line, ...checks.map(c => '- ' + c), '');
 }

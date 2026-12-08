@@ -625,7 +625,7 @@ async function closeVerse(c){
 function endVerse(score,stopping,quietEnd,skipped){
   if(done)return false;done=true;record(score,skipped);
   const pct=Math.round(score*100),ok=res&&res.st?res.st.filter(x=>x==='ok').length:0,n=words.length,key=Q[S].id+':'+(V+1);
-  if(window.__hist)window.__hist.push({key,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped});
+  if(window.__hist)window.__hist.push({key,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped,heard:(committed.concat(spanW)).map(o=>o.w).join(' '),ref:(refWords()||{words:[]}).words.join(' ')});
   const msg=skipped?`Verset ${V+1} : <b>sauté</b> (noté à revoir)`:`Verset ${V+1} : <b>${pct} %</b> (${ok}/${n})${res&&res.ins?` · ${res.ins} mot${res.ins>1?'s':''} en trop`:''}`;
   const lastOfAll=!queue&&S===Q.length-1&&V===Q[S].v.length-1;
   if(listening&&!stopping&&$('#chain').checked&&!lastOfAll&&!(queue&&qi>=queue.length-1)){

@@ -49,6 +49,7 @@ for (const sc of SC) {
       const dt = (s1 - s0) / 48000; console.log(`${sc.id} : mot coupé « ${ws[opt.cut].w} » (${dt.toFixed(2)} s)`);
       ws = ws.filter((_, i) => i !== opt.cut).map((o, i) => i >= opt.cut ? { ...o, t: o.t - dt } : o);
     }
+    console.log(`  ${sc.id} · ${r} ${s}:${a} → ${ws.map(o => o.w).join(' ')}`);
     parts.push(a48);
     wordsAt.push({ key: opt.basmala ? 'basmala' : `${s}:${a}`, start: t, dur: a48.length / 48000, words: ws.map(o => ({ w: o.w, t: +(t + o.t).toFixed(2) })) });
     t += a48.length / 48000 + 0.8;               // 0,8 s de pause entre les versets
