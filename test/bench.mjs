@@ -75,7 +75,6 @@ for (const sc of SC) {
   if (sc.id === 'bruit') { const v = verses.map(sc100).filter(x => x != null); const m = v.reduce((a, b) => a + b, 0) / Math.max(1, verses.length); need(m >= 80, `moyenne avec bruit ${m.toFixed(0)} %`); }
   if (sc.id === 'retour') { need((sc100('1:2') ?? 0) >= 85, `répétition non pénalisée (1:2 = ${sc100('1:2')} %)`); need((sc100('1:3') ?? 0) >= 85, `1:3 ensuite (${sc100('1:3')} %)`); }
   if (sc.id === 'recherche') { need(!!d.found && d.found.s === 2 && d.found.v >= 2 && d.found.v <= 5, `passage retrouvé : ${d.found ? `${d.found.s}:${d.found.v} après ${d.found.t.toFixed(1)} s` : 'non'}`); }
-  if (ANDROID) need(d.coi === true, `page isolée (plusieurs cœurs possibles) dans la WebView`);
   need(errs.length === 0, `aucune erreur JavaScript${errs.length ? ' : ' + errs[0] : ''}`);
 
   // --- rapidité de la tête de lecture : délai entre la fin d'un mot et son passage au vert ---

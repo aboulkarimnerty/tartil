@@ -519,12 +519,13 @@ async function transcribeSpan(){
   // verset très long : on fige les mots anciens pour garder des analyses courtes sur le téléphone
   if(end-spanStart>SR*22&&spanW.length>2){const lim=end-SR*12;const keep=spanW.filter(o=>o.at<lim);if(keep.length&&keep.length<spanW.length){committed=committed.concat(keep);spanStart=Math.max(spanStart,spanW[keep.length].at-SR*0.3)}}
   if(end-spanStart<SR*0.4){spanW=[];return}
-  const raw16=await hqRange(spanStart,end);
+  const s0=spanStart,k0=curKey(),stale=()=>spanStart!==s0||curKey()!==k0;   // la tête a pu changer de verset pendant l'analyse : on jette le résultat
+  const raw16=await hqRange(s0,end);if(stale())return;
   const vth=Math.max(0.006,noise*3,vAvg*0.2);
   if(window.__tq&&!window.__tq.TQ.detectSpeech(raw16,{rmsThreshold:vth,minVoicedMs:250})){spanW=[];return}   // pas d'analyse sur du silence
-  const seg=trimEnd(prep(raw16)),out=await asr(seg,'full',spanStart);
-  if(out.lp&&window.__tq){const tw=window.__tq.timed(out.lp);spanW=tw.map(o=>({w:o.w,at:spanStart+Math.round(o.f/o.T*seg.length)}))}
-  else spanW=(out.text||'').split(/\s+/).filter(Boolean).map((w,i,a)=>({w,at:spanStart+Math.round(i/a.length*seg.length)}));
+  const seg=trimEnd(prep(raw16)),out=await asr(seg,'full',s0);if(stale())return;
+  if(out.lp&&window.__tq){const tw=window.__tq.timed(out.lp);spanW=tw.map(o=>({w:o.w,at:s0+Math.round(o.f/o.T*seg.length)}))}
+  else spanW=(out.text||'').split(/\s+/).filter(Boolean).map((w,i,a)=>({w,at:s0+Math.round(i/a.length*seg.length)}));
 }
 /* tête de lecture rapide : seulement les 4 dernières secondes, pour faire avancer le mot vert */
 let busyHead=false;
@@ -540,33 +541,63 @@ async function runHead(){
     const good=(e,h)=>{const st=TQ.matchWord(e,h).status;return st==='correct'||st==='likely_correct'};
     let p=headP,lastCur=-1;
     let tw=window.__tq.timed(out.lp).map(o=>({w:cleanW(o.w),at:s0+Math.round(o.f/o.T*raw16.length)})).filter(o=>/[\u0621-\u064A]/.test(o.w));
-    if(headP===0)tw=dropBasmala(tw,o=>o.w);
-    tw.forEach((o,k)=>{for(let j=Math.max(0,p-3);j<Math.min(C.length,p+5);j++)if(good(C[j],o.w)){if(j+1>p)p=j+1;if(j>=C.length-2)lastCur=k;break}});
+    if(headP===0)tw=dropBasmala(tw,o=>o.w);hl.key=key0;hl.tw=tw.map(o=>o.w).join(" ");
+    tw.forEach((o,k)=>{for(let j=Math.max(0,p-3);j<Math.min(C.length,p+5);j++)if(j>p+1?strongS(C[j],o.w):good(C[j],o.w)){if(j+1>p)p=j+1;if(j>=C.length-2)lastCur=k;break}});   // sauter des mots en avant demande un mot exact
     hl.from=headP;if(p>headP){headP=p;showHead()}hl.to=headP;hl.end=Math.round(performance.now()-hl.t);
     // verset entendu en entier + début du suivant entendu : on passe tout de suite au suivant (la vérification suit en arrière-plan)
-    if(headP>=C.length&&listening&&$('#chain').checked){
-      const nk=keyAt(1),nr=nk&&window.__tq.ref(Q[nk.s].id+':'+(nk.v+1));
-      if(nr&&nr.words.length){let nw=nr.words;
-        let rest=tw.slice(lastCur+1);if(nk.v===0&&Q[nk.s].id!==1&&Q[nk.s].id!==9)rest=stripBsm(rest,o=>o.w);
-        const need=Math.min(2,nw.length),short=nw.length<3;let m=0,first=null;
-        for(const o of rest){if(m<nw.length&&(short?strongS(nw[m],o.w):good(nw[m],o.w))){if(!m)first=o;m++}else if(m)break}
-        if(m>=need&&first)headTransition(first.at,m);
+    // verset entendu (presque) en entier + suivant entendu : on passe tout de suite au suivant (la vérification suit en arrière-plan).
+    // Sur un téléphone lent, la fenêtre peut déjà être plus loin dans le verset suivant : on le reconnaît où qu'il soit (rattrapage).
+    if(headP>=C.length-(C.length>=4?1:0)&&listening&&$('#chain').checked){
+      const full=headP>=C.length;
+      const restAll=tw.slice(lastCur+1),tail=C.slice(Math.max(0,headP-4)),isCur=o=>tail.some(e=>good(e,o.w));
+      for(let k=1;k<=3;k++){
+        const nk=keyAt(k),nr=nk&&window.__tq.ref(Q[nk.s].id+':'+(nk.v+1));if(!nr||!nr.words.length)break;
+        const nw=nr.words,short=nw.length<3,ok=(e,h)=>short?strongS(e,h):good(e,h);
+        // on écarte les mots qui ressemblent au verset en cours, sauf s'ils sont exactement un mot de ce verset-ci
+        let rest=lastCur<0?restAll.filter(o=>!isCur(o)||nw.some(e=>strongS(e,o.w))):restAll;
+        if(nk.v===0&&Q[nk.s].id!==1&&Q[nk.s].id!==9)rest=stripBsm(rest,o=>o.w);
+        let best=null;
+        for(let i=0;i<rest.length;i++)for(let j0=0;j0<=Math.min(3,nw.length-1);j0++){
+          let m=0;while(i+m<rest.length&&j0+m<nw.length&&ok(nw[j0+m],rest[i+m].w))m++;
+          if(m&&(!best||m>best.m||(m===best.m&&j0<best.j0)))best={i,j0,m};
+        }
+        if(k===1)hl.best=best?best.i+'/'+best.j0+'/'+best.m+'/'+lastCur:'-'+rest.length;
+        if(!best)continue;
+        const first=rest[best.i],at=first.at-(best.j0?Math.round(SR*0.6*best.j0):0);
+        if(k===1){
+          const need=Math.min(2,nw.length)+(full?0:1);
+          // un seul mot suffit s'il suit immédiatement la fin du verset et qu'il est dit exactement
+          const single=full&&best.j0===0&&best.m===1&&lastCur>=0&&best.i===0&&strongS(nw[0],first.w);
+          if((best.m>=need&&(best.j0===0||best.m>=2))||single){headTransition(at,best.j0+best.m);break}
+        }else{
+          // la tête a pris du retard (téléphone lent) : la récitation est déjà plus loin, on rattrape
+          const strong2=best.m>=2&&rest.slice(best.i,best.i+best.m).every((o,q)=>strongS(nw[best.j0+q],o.w));
+          if((best.m>=Math.min(3,nw.length)||strong2)&&(!short||best.m===nw.length)){hl.jump=k;headJump(k,at,best.j0+best.m);break}
+        }
       }
     }
   }catch(e){console.warn(e)}
   finally{busyHead=false}
 }
-function headTransition(nextAt,nMatched){
-  if(done||!listening)return;
+function headTransition(nextAt,nMatched,from0,shared,mid){
+  if(done||!listening)return false;nextAt=Math.max(nextAt,(from0??spanStart)+SR*0.5);
   const C=refWords().words;
   const prov=mergeBest(fullCs?[...fullCs]:C.map(()=>'')).map((x,i)=>x&&x!=='miss'?x:(i<headP?'ok':'miss'));
-  const it={s:S,v:V,from:spanStart,to:nextAt,best:bestCs?[...bestCs]:null};
+  const it={s:S,v:V,from:from0??spanStart,to:nextAt,best:bestCs?[...bestCs]:null,shared:!!shared,mid:!!mid,prov:[...prov]};
   res=projectCs(prov,true,0);renderVerse();
   spanStart=Math.max(0,nextAt-SR*0.45);committed=[];spanW=[];
   const more=endVerse(res.score,false,false,false,true);
   verifyQ.push(it);
   fullCs=null;lastHead=0;offCount=0;lastFull=recLen;
   if(more){headP=nMatched;bestCs=null;showHead()}
+  return more;
+}
+/* rattrapage : plusieurs versets d'un coup ; chacun est vérifié en arrière-plan sur toute la portion entendue */
+function headJump(k,nextAt,nMatched){
+  const from0=spanStart,n0=verifyQ.length;
+  for(let i=0;i<k;i++){if(!headTransition(nextAt,i===k-1?nMatched:0,from0,true,i>0))break}
+  // une seule analyse pour tous les versets dépassés (moins de calcul, et le découpage entre versets se fait par l'alignement)
+  const items=verifyQ.splice(n0);if(items.length)verifyQ.push({multi:items,from:from0,to:items[0].to,shared:true});
 }
 function showHead(){
   const ref=refWords();if(!ref||done)return;
@@ -630,18 +661,34 @@ function toast(html){const el=$('#toast');el.innerHTML=html;el.hidden=false;clea
 /* verset quitté par la tête de lecture : on le réécoute d'un bloc pour un verdict fiable, puis on note */
 async function verifyClosed(it){
   try{
-    const T=window.__tq,key=Q[it.s].id+':'+(it.v+1),ref=T.ref(key);if(!ref)return;
-    const raw=await hqRange(Math.max(0,it.from),Math.min(recLen,it.to-SR*0.05)),seg=trimEnd(prep(raw)),out=await asr(seg,'full',it.from);
+    const T=window.__tq,list=it.multi||[it];
+    const refs=list.map(x=>T.ref(Q[x.s].id+':'+(x.v+1)));if(refs.some(r=>!r))return;
+    // on écoute un peu au-delà de la fin supposée : si la transition a été trop rapide, les derniers mots ne sont pas perdus (le surplus compte comme « en trop », sans pénalité)
+    const to=Math.min(recLen,it.to+SR*3);
+    // verset très long : seules les 20 dernières secondes sont réécoutées ; le début garde le verdict de l'écoute en direct
+    const part=!it.multi&&it.prov&&to-it.from>SR*26,from=part?to-SR*23:it.from;
+    const raw=await hqRange(Math.max(0,from),to),seg=trimEnd(prep(raw)),out=await asr(seg,'full',from);
     let hw=(out.lp?T.timed(out.lp).map(o=>o.w):(out.text||'').split(/\s+/)).map(cleanW).filter(w=>/[\u0621-\u064A]/.test(w));
-    if(it.v===0&&Q[it.s].id!==1&&Q[it.s].id!==9)hw=stripBsm(hw,x=>x);
-    const{cs,ins}=cleanStatuses(ref.words,hw,true),merged=cs.map((x,i)=>it.best&&it.best[i]==='ok'?'ok':x);
-    const dw=tokenize(Q[it.s].v[it.v]),link=linkWords(dw,ref.words);
-    const st=link.map(ix=>ix.reduce((a,i)=>RANK[merged[i]]>RANK[a]?merged[i]:a,''));
-    const score=st.filter(x=>x==='ok').length/dw.length;
-    recordFor(it.s,it.v,score,st,false);
-    if(window.__hist){const h=[...window.__hist].reverse().find(h=>h.key===key&&h.pending);if(h){h.score=Math.round(score*100);h.st=st;h.pending=false;h.heard=hw.join(' ')}}
-    const bad=st.map((x,i)=>x==='bad'||x==='miss'?i:-1).filter(i=>i>=0);
-    toast(bad.length?`Verset ${it.v+1} : <b>${bad.length} erreur${bad.length>1?'s':''}</b> — <span class="ar">${bad.map(i=>esc(dw[i].d)).join(' · ')}</span>`:`Verset ${it.v+1} : <b>${Math.round(score*100)} %</b> ✓`);
+    const f0=list[0];if(f0.v===0&&Q[f0.s].id!==1&&Q[f0.s].id!==9)hw=stripBsm(hw,x=>x);
+    const C=[],own=[];refs.forEach((r,k)=>r.words.forEach(w=>{C.push(w);own.push(k)}));
+    const{cs}=cleanStatuses(C,hw,true);
+    if(part){const fi=cs.findIndex(y=>y==='ok');for(let i=0;i<(fi<0?0:fi);i++)cs[i]=it.prov[i]||cs[i]}
+    list.forEach((x,k)=>{
+      const ref=refs[k],off=own.indexOf(k),csk=cs.slice(off,off+ref.words.length);
+      const merged=csk.map((y,i)=>x.best&&x.best[i]==='ok'?'ok':y);
+      const dw=tokenize(Q[x.s].v[x.v]),link=linkWords(dw,ref.words);
+      const st=link.map(ix=>ix.reduce((a,i)=>RANK[merged[i]]>RANK[a]?merged[i]:a,''));
+      let score=st.filter(y=>y==='ok').length/dw.length;
+      // verset que la tête a dépassé sans l'entendre : sauté s'il n'est pas reconnu en grande partie
+      const strongN=ref.words.filter(e=>hw.some(h=>strongS(e,h))).length;
+      const skipped=it.shared&&(x.mid?strongN<Math.max(1,Math.ceil(0.6*ref.words.length)):!st.some(y=>y==='ok'));
+      if(skipped){st.fill('miss');score=0}
+      recordFor(x.s,x.v,score,st,skipped);
+      const key=Q[x.s].id+':'+(x.v+1);
+      if(window.__hist){const h=[...window.__hist].reverse().find(h=>h.key===key&&h.pending);if(h){h.score=Math.round(score*100);h.st=st;h.pending=false;h.heard=hw.join(' ');h.skipped=skipped}}
+      const bad=st.map((y,i)=>y==='bad'||y==='miss'?i:-1).filter(i=>i>=0);
+      toast(skipped?`Verset ${x.v+1} : <b>sauté</b> (noté à revoir)`:bad.length?`Verset ${x.v+1} : <b>${bad.length} erreur${bad.length>1?'s':''}</b> — <span class="ar">${bad.map(i=>esc(dw[i].d)).join(' · ')}</span>`:`Verset ${x.v+1} : <b>${Math.round(score*100)} %</b> ✓`);
+    });
   }catch(e){console.warn(e)}
 }
 async function run(final){
@@ -650,7 +697,9 @@ async function run(final){
   try{
     ipos=recLen;lastFull=recLen;
     // d'abord le verdict des versets déjà quittés
-    if(verifyQ.length)await verifyClosed(verifyQ.shift());
+    if(verifyQ.length){await verifyClosed(verifyQ.shift());
+      // téléphone lent : d'abord vider la file des verdicts, l'analyse continue reprendra ensuite (la tête de lecture suit seule)
+      if(verifyQ.length&&!final)return}
     for(let k=0;k<6;k++){
       const key0=curKey();
       await transcribeSpan();
@@ -658,6 +707,7 @@ async function run(final){
       const c=follow(final);if(!c)break;
       await closeVerse(c);if(!c.more)break;
     }
+    if(final&&verifyQ.length)setStatus(`Vérification de ${verifyQ.length} verset${verifyQ.length>1?'s':''}…`);
     if(final)while(verifyQ.length)await verifyClosed(verifyQ.shift());
   }catch(e){setStatus('Erreur pendant l\'analyse. Réessayez.');console.error(e)}
   finally{busy=false;if(finalPending&&!final)run(true)}
@@ -716,7 +766,7 @@ function follow(final){
   // le verset en cours est jugé contre ses propres mots (évite de confondre avec un verset qui se répète plus loin)
   const cut=hits.length>=need?Math.min(...hits.map(w=>w.recognizedIndex)):heard.length;
   const cs=cleanStatuses(refs[0].words,heard.slice(0,Math.max(1,cut)),false).cs;
-  const mcs=mergeBest(cs);fullCs=mcs;let last=-1;mcs.forEach((x,i)=>{if(x)last=i});if(last+1>headP)headP=last+1;showHead();const j=res;
+  const mcs=mergeBest(cs);fullCs=mcs;let last=-1;mcs.forEach((x,i)=>{if(x==='ok'||x==='unc')last=i});if(last+1>headP)headP=last+1;showHead();const j=res;
   const errs=j.st.filter(x=>x==='bad'||x==='miss').length;setStatus(errs?`${errs} mot${errs>1?'s':''} à vérifier — continuez.`:'Très bien, continuez…');
   return null;
 }
