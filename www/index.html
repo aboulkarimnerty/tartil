@@ -192,8 +192,11 @@ try{
   };
   const refs={};
   const ref=key=>{if(refs[key])return refs[key];const ids=tokens[key];if(!ids||!dec)return verses[key]?{words:verses[key].split(/\s+/).filter(Boolean),ids:null}:null;
-    const w=dec.tokenIdsToText(ids).split(/\s+/).filter(Boolean),ends=dec.tokenIdsToWordEnds(ids);
-    return refs[key]={words:w,ids,ends:ends.length===w.length?ends:null}};
+    let w=dec.tokenIdsToText(ids).split(/\s+/).filter(Boolean),ends=dec.tokenIdsToWordEnds(ids),tk=ids;
+    // le texte de référence du verset 1 contient la Basmala (sauf Al-Fatiha) ; le texte affiché non : on l'enlève
+    const[su,ay]=key.split(':').map(Number),B4=['بسم','الله','الرحمن','الرحيم'];
+    if(ay===1&&su!==1&&w.length>4&&B4.every((x,i)=>TQ.normalizeArabic(w[i])===x)){if(ends.length===w.length){tk=ids.slice(ends[3]);ends=ends.slice(4).map(e=>e-ends[3])}else ends=[];w=w.slice(4)}
+    return refs[key]={words:w,ids:tk,ends:ends.length===w.length?ends:null}};
   /* alignement CTC forcé du verset attendu : confiance (0-1) pour chaque mot */
   const forced=(lp,r)=>{
     if(!r||!r.ids||!r.ends)return null;const{data,T,V}=lp,B=V-1,tk=r.ids,n=tk.length,L=2*n+1;if(T<n)return null;
@@ -267,7 +270,7 @@ function lev(a,b){const m=b.length;let p=[...Array(m+1).keys()];for(let i=1;i<=a
 /* statut de chaque mot de référence d'après une transcription */
 function entryStatus(w,final){
   if(w.operation==='unattempted')return final?'miss':'';
-  if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||''),d=lev(a,b);if(b.length<4?d>0:(d>1&&d/b.length>0.34))return'bad'}
+  if(w.operation==='substitution'&&w.judgment==='correct'){const a=sk(w.observed||''),b=sk(w.expected||''),d=lev(a,b);if(!(b.length>=3&&(a.startsWith(b)||a.endsWith(b)))&&(b.length<4?d>0:(d>1&&d/b.length>0.34)))return'bad'}
   return w.judgment==='correct'?'ok':w.judgment==='uncertain'?'unc':w.operation==='omission'?'miss':'bad';
 }
 function cleanStatuses(C,heard,final){
@@ -566,9 +569,9 @@ function keyAt(k){
   let s2=S,v2=V;for(let i=0;i<k;i++){v2++;if(v2>=Q[s2].v.length){if(s2>=Q.length-1)return null;s2++;v2=0}}return{s:s2,v:v2};
 }
 function follow(final){
-  const T=window.__tq;
+  const T=window.__tq;window.__lastHeardTxt='';
   const objs=dropBasmala(committed.concat(spanW).map(o=>({w:cleanW(o.w),at:o.at})).filter(o=>/[ء-ي]/.test(o.w)),o=>o.w);
-  const heard=objs.map(o=>o.w),quietNow=recLen/SR*1000-lastVoice;
+  const heard=objs.map(o=>o.w),quietNow=recLen/SR*1000-lastVoice;window.__lastHeardTxt=heard.join(' ');
   // le dernier mot peut être en cours de prononciation : il ne sert pas de point de coupure
   const idx=objs.map((o,i)=>i===objs.length-1&&!final&&quietNow<600?-1:o.at);
   $('#heard').innerHTML=heard.length?`Entendu : <span class="ar">${esc(heard.join(' ').slice(-160))}</span>`:'';
@@ -582,16 +585,20 @@ function follow(final){
   const att0=r.words.filter(w=>w.expectedIndex!=null&&own[w.expectedIndex]===0&&(w.operation==='match'||w.operation==='substitution')).length;
   const need=Math.min(2,refs[1]?refs[1].words.length:2);
   const hitsK=k=>r.words.filter(w=>w.expectedIndex!=null&&own[w.expectedIndex]===k&&okish(w));
+  // mots qui n'existent que dans le verset k (pas dans ceux d'avant) : seuls eux prouvent un saut
+  const ownOnly=k=>{const before=new Set();for(let j=0;j<k;j++)refs[j].words.forEach(x=>before.add(window.__tq.TQ.normalizeArabic(x)));return hitsK(k).filter(w=>!before.has(window.__tq.TQ.normalizeArabic(C[w.expectedIndex])))};
   const needK=k=>refs[k]?Math.min(k===1?2:3,refs[k].words.length):99;
   // la lecture est passée au verset suivant (ou au surlendemain : le suivant a été sauté)
   for(const k of[1,2]){
     const hk=hitsK(k);if(refs.length<=k||hk.length<needK(k))continue;
     const b=Math.min(...hk.map(w=>w.recognizedIndex));if(!(idx[b]>=0))break;
     const between=k===2?hitsK(1).length:0;if(k===2&&between>=needK(1))continue;
+    if(k===2&&ownOnly(2).length<Math.min(3,refs[2].words.length))continue;   // saut du verset suivant : preuve stricte
     const seed=refs[k].words.map(()=>'');for(const w of r.words)if(w.expectedIndex!=null&&own[w.expectedIndex]===k&&entryStatus(w,false)==='ok')seed[w.expectedIndex-C.findIndex((_,i)=>own[i]===k)]='ok';
     if(att0>=Math.max(1,0.6*n0)&&b>0)return{fast:finalJ(heard.slice(0,b)),next:idx[b],final,seed,skip:k-1};
     // rien (ou presque) du verset en cours n'a été dit : il est sauté
-    if(att0<0.3*n0&&hk.length>=Math.min(3,refs[k].words.length))return{fast:{st:words.map(()=>'miss'),score:0,ins:0,cs:[],info:{}},next:idx[b],final,seed,skip:k-1,skipped:true};
+    const pre=b;  // mots entendus avant le verset suivant
+    if(att0<0.3*n0&&pre<=1&&heard.length>=3&&ownOnly(k).length>=Math.min(3,refs[k].words.length))return{fast:{st:words.map(()=>'miss'),score:0,ins:0,cs:[],info:{}},next:idx[b],final,seed,skip:k-1,skipped:true};
   }
   // la récitation ne correspond plus du tout à ce passage : on cherche où elle se trouve (comme Tarteel)
   if(!final&&heard.length>=6&&$('#seek').checked&&!queue){const ok=r.words.filter(w=>w.expectedIndex!=null&&okish(w)).length;
@@ -625,7 +632,7 @@ async function closeVerse(c){
 function endVerse(score,stopping,quietEnd,skipped){
   if(done)return false;done=true;record(score,skipped);
   const pct=Math.round(score*100),ok=res&&res.st?res.st.filter(x=>x==='ok').length:0,n=words.length,key=Q[S].id+':'+(V+1);
-  if(window.__hist)window.__hist.push({key,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped,heard:(committed.concat(spanW)).map(o=>o.w).join(' '),ref:(refWords()||{words:[]}).words.join(' ')});
+  if(window.__hist)window.__hist.push({key,score:pct,st:res&&res.st?[...res.st]:[],skipped:!!skipped,heard:window.__lastHeardTxt||'',ref:(refWords()||{words:[]}).words.join(' ')});
   const msg=skipped?`Verset ${V+1} : <b>sauté</b> (noté à revoir)`:`Verset ${V+1} : <b>${pct} %</b> (${ok}/${n})${res&&res.ins?` · ${res.ins} mot${res.ins>1?'s':''} en trop`:''}`;
   const lastOfAll=!queue&&S===Q.length-1&&V===Q[S].v.length-1;
   if(listening&&!stopping&&$('#chain').checked&&!lastOfAll&&!(queue&&qi>=queue.length-1)){
