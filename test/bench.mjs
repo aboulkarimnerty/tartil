@@ -14,7 +14,7 @@ const server = http.createServer((req, res) => {
   if (req.url.startsWith('/__test.wav')) { res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }); return fs.createReadStream(`${B}/${current}.wav`).pipe(res); }
   const f = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }); fs.createReadStream(f).pipe(res);
+  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);   // pas d'isolation : un seul cœur, comme dans la WebView Android
 }).listen(8770);
 // ANDROID=1 : on pilote la vraie application installée dans un téléphone Android émulé (WebView réelle)
 const ANDROID = !!process.env.ANDROID, PKG = 'dj.tartil.app';
@@ -46,19 +46,26 @@ for (const sc of SC) {
   } else { ctx = await browser.newContext(); page = await ctx.newPage(); await page.addInitScript(fakeMic, null); }
   const errs = []; page.on('pageerror', e => errs.push(e.message));
   if (THROTTLE > 1) try { const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE }); } catch (e) { console.log('ralentissement impossible : ' + e.message); }
-  if (!ANDROID) await page.goto('http://localhost:8770/index.html');
+  if (!ANDROID) await page.goto('http://localhost:8770/index.html?tier=' + (process.env.TIER || 'lite'));
   else await page.evaluate(fakeMic, fs.readFileSync(`${B}/${sc.id}.wav`).toString('base64'));
-  await page.waitForFunction(() => /Modèle prêt/.test(document.querySelector('#status').textContent), null, { timeout: 300000 });
+  await page.waitForFunction(() => /^Prêt/.test(document.querySelector('#status').textContent) || /n'a pas pu/.test(document.querySelector('#status').textContent), null, { timeout: 300000 });
+  const stTxt = await page.textContent('#status'); if (!/^Prêt/.test(stTxt)) errs.push('moteur : ' + stTxt);
   const loadS = (Date.now() - t0) / 1000;
-  await page.evaluate(([s, v]) => { window.__events = []; window.__hist = []; }, sc.start);
-  await page.selectOption('#ssel', String(sc.start[0] - 1)); await page.selectOption('#vsel', String(sc.start[1] - 1));
   if (sc.mode === 'memo') await page.click('[data-m=memo]');
+  await page.selectOption('#ssel', String(sc.start[0])); await page.selectOption('#vsel', String(sc.start[1]));
+  await page.evaluate(() => { window.__ev = []; window.__hist = []; });
   await page.click('#mic');
   await page.waitForTimeout(sc.duree * 1000 + 2500);
   if (await page.evaluate(() => document.querySelector('#mic').classList.contains('on'))) await page.click('#mic');   // fin : on arrête
   await page.waitForFunction(() => window.__idle && window.__idle(), null, { timeout: 60000 }).catch(() => {});
   await page.waitForTimeout(500);
-  const d = await Promise.race([page.evaluate(() => ({ hist: window.__hist, ev: window.__events, start: window.__playStart, found: window.__found || null, perf: window.__perf || [], threads: window.__threads || [], coi: self.crossOriginIsolated, ua: navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/, '$1') })), new Promise(r => setTimeout(() => r({ hist: [], ev: [], start: 0, found: null, perf: [], threads: [], hung: true }), 20000))]);
+  const d = await Promise.race([page.evaluate(() => {
+    const pos = window.__ev.filter(x => x.e.type === 'position' && x.e.state === 'locked' && x.e.observed[0]).map(x => ({ t: x.t, w: x.e.observed[0].word }));
+    const chk = window.__ev.filter(x => x.e.type === 'checker' && x.e.state !== 'suspected').map(x => ({ t: x.t, s: x.e.state, c: x.e.errorClass, l: x.e.location }));
+    const m = window.__tilawa && window.__tilawa.model;
+    return { hist: window.__hist, pos, chk, start: window.__playStart, model: m ? `${m.tier} ${m.backend}` : '?', coi: self.crossOriginIsolated, ua: navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/, '$1') };
+  }), new Promise(r => setTimeout(() => r({ hist: [], pos: [], chk: [], start: 0, hung: true }), 20000))]);
+  d.found = d.pos[0] ? { s: d.pos[0].w.surah, v: d.pos[0].w.ayah, t: (d.pos[0].t - d.start) / 1000 } : null;
   if (d.hung) errs.push('PAGE BLOQUÉE');
   if (ctx) await ctx.close();
 
@@ -74,23 +81,26 @@ for (const sc of SC) {
   if (sc.id === 'verset-saute') { need(H['1:3'] && H['1:3'].skipped, `1:3 signalé comme sauté (${H['1:3'] ? JSON.stringify({ s: H['1:3'].score, sk: H['1:3'].skipped }) : 'absent'})`); for (const k of ['1:4', '1:5']) need((sc100(k) ?? 0) >= 85, `${k} : ${sc100(k) ?? 'non suivi'} %`); }
   if (sc.id === 'bruit') { const v = verses.map(sc100).filter(x => x != null); const m = v.reduce((a, b) => a + b, 0) / Math.max(1, verses.length); need(m >= 80, `moyenne avec bruit ${m.toFixed(0)} %`); }
   if (sc.id === 'retour') { need((sc100('1:2') ?? 0) >= 85, `répétition non pénalisée (1:2 = ${sc100('1:2')} %)`); need((sc100('1:3') ?? 0) >= 85, `1:3 ensuite (${sc100('1:3')} %)`); }
-  if (sc.id === 'recherche') { need(!!d.found && d.found.s === 2 && d.found.v >= 2 && d.found.v <= 5, `passage retrouvé : ${d.found ? `${d.found.s}:${d.found.v} après ${d.found.t.toFixed(1)} s` : 'non'}`); }
+  if (sc.id === 'recherche') { need(!!d.found && d.found.s === 2 && d.found.v >= 2 && d.found.v <= 5 && d.found.t < 8, `passage retrouvé : ${d.found ? `${d.found.s}:${d.found.v} après ${d.found.t.toFixed(1)} s` : 'non'}`); }
   need(errs.length === 0, `aucune erreur JavaScript${errs.length ? ' : ' + errs[0] : ''}`);
 
   // --- rapidité de la tête de lecture : délai entre la fin d'un mot et son passage au vert ---
   const lags = [], slow = [];
+  const ge = (w, sa, aa, ii) => w.surah === sa && (w.ayah > aa || (w.ayah === aa && w.word >= ii));
   for (const seg of sc.segments) {
-    const evs = d.ev.filter(e => e.key === seg.key);
+    if (seg.key === 'basmala') continue;
+    const [sa, aa] = seg.key.split(':').map(Number);
     seg.words.forEach((w, i) => {
       const end = (seg.words[i + 1] ? seg.words[i + 1].t : seg.start + seg.dur) * 1000 + d.start;
-      const e = evs.find(e => e.head >= i + 1); if (e && d.start) { lags.push((e.t - end) / 1000); slow.push({ k: seg.key, i, w: w.w || '', lag: (e.t - end) / 1000 }); } else slow.push({ k: seg.key, i, w: w.w || '', lag: 99 });
+      const e = d.pos.find(p => ge(p.w, sa, aa, i + 1));
+      if (e && d.start) { lags.push((e.t - end) / 1000); slow.push({ k: seg.key, i, lag: (e.t - end) / 1000 }); } else slow.push({ k: seg.key, i, lag: 99 });
     });
   }
-  const pf = lane => { const a = d.perf.filter(x => x.lane === lane); return a.length ? `${lane} ${a.length}× médiane ${med(a.map(x => x.ms))} ms pour ${med(a.map(x => x.sec))} s` : `${lane} —`; };
-  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · tête de lecture : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur (${d.threads.join('+')} cœurs, ${d.coi ? 'isolé' : 'NON isolé'}, ${d.ua || ''}) : ${pf('head')} ; ${pf('full')}`;
+  const line = `**${sc.titre}** — chargement ${loadS.toFixed(0)} s · suivi mot à mot : médiane ${med(lags)?.toFixed(2) ?? '—'} s, 90 % < ${p90(lags)?.toFixed(2) ?? '—'} s (${lags.length} mots) · moteur Tilawa ${d.model} (${d.coi ? 'isolé' : 'non isolé'}, ${d.ua || ''})`;
   console.log('\n' + line); checks.forEach(c => console.log('   ' + c));
   console.log('   mots les plus lents : ' + slow.sort((a, b) => b.lag - a.lag).slice(0, 5).map(x => `${x.k}#${x.i + 1} ${x.lag === 99 ? 'jamais' : x.lag.toFixed(1) + ' s'}`).join(' · '));
-  for (const h of d.hist) if (h.score < 85 || h.skipped) console.log(`   ⚠ ${h.key} attendu « ${h.ref} » · entendu « ${h.heard} » · mots ${h.st.join(',')}`);
+  for (const h of d.hist) if (h.score < 85 || h.skipped) console.log(`   ⚠ ${h.key} · mots ${h.st.join(',')}${h.skipped ? ' · sauté' : ''}`);
+  console.log('   fautes : ' + (d.chk.map(c => `${c.s} ${c.c} ${c.l.surah}:${c.l.ayah}#${c.l.word}`).join(' · ') || 'aucune'));
   console.log('   versets : ' + d.hist.map(h => `${h.key}=${h.score}%${h.skipped ? '(sauté)' : ''}`).join(' '));
   report.push(line, ...checks.map(c => '- ' + c), '');
 }

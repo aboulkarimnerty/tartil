@@ -81,25 +81,38 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
-      - name: Tester le modèle sur une vraie récitation
-        run: |
-          curl -sfL -o sample.mp3 https://everyayah.com/data/Alafasy_128kbps/001002.mp3 || true
-          if [ -s sample.mp3 ]; then (command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)) >/dev/null; ffmpeg -loglevel error -y -i sample.mp3 -ar 16000 -ac 1 -f f32le sample.raw; fi
-          npm install --no-save onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
-          node test/asr-test.mjs sample.raw
+      - name: Modèles Tilawa (cache)
+        uses: actions/cache@v4
+        with:
+          path: tilawa-models
+          key: tilawa-v2-models-${{ hashFiles('package.json') }}
 
-      - name: Copier le moteur ONNX et la correction Tilawi
+      - name: Moteur Tilawa dans l'application (modèles, référence, ONNX Runtime) — hors ligne
         run: |
-          mkdir -p www/lib
-          cp node_modules/onnxruntime-web/dist/ort.wasm.min.js www/lib/
-          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm www/lib/
-          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs www/lib/
-          cp node_modules/@tilawi/quran-asr/dist/index.js www/lib/tilawi-quran-asr.js
-          du -sh www/lib/*
+          set -e
+          B=www/tilawa/v2
+          mkdir -p $B/reference $B/runtime/ort tilawa-models
+          cp node_modules/@tilawa/core/assets/ref-v3.json $B/reference/
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs $B/runtime/ort/
+          node -e '
+            const r=require("./node_modules/@tilawa/core/dist/models-v2.json");
+            for(const t of r.tiers) console.log(t.base+" "+t.sha256);
+          ' > tiers.txt
+          cat tiers.txt
+          while read base sha; do
+            f=tilawa-models/$(echo $base | tr / _)model.onnx
+            if [ ! -s "$f" ] || [ "$(sha256sum $f | cut -d' ' -f1)" != "$sha" ]; then
+              curl -sfL --retry 4 -o "$f" "https://tilawa.dev/v2/${base}model.onnx"
+            fi
+            echo "$sha  $f" | sha256sum -c -
+            mkdir -p $B/$base && cp "$f" $B/${base}model.onnx
+          done < tiers.txt
+          npx esbuild src/engine.js --bundle --format=esm --platform=browser --minify --alias:onnxruntime-web/all=onnxruntime-web/wasm --outfile=www/lib/engine.js
           cp node_modules/@capacitor/core/dist/capacitor.js www/
+          du -sh www/lib/* $B/* $B/models/*/*
 
       - name: Banc de tests (8 scénarios réels, processeur ralenti comme un téléphone)
-        timeout-minutes: 30
+        timeout-minutes: 50
         run: |
           mkdir -p audio
           for v in 001001 001002 001003 001004 001005 001006 001007 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Alafasy_$v.mp3 https://everyayah.com/data/Alafasy_128kbps/$v.mp3 || true; done
@@ -107,9 +120,11 @@ jobs:
           for v in 002001 002002 002003 002004 002005; do curl -sfL --retry 3 -o audio/Minshawy_$v.mp3 https://everyayah.com/data/Minshawy_Murattal_128kbps/$v.mp3 || true; done
           ls audio | wc -l
           npm install --no-save playwright@1.49.1 onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
-          node test/perf.mjs
           node test/make-audio.mjs audio bench
-          THROTTLE=3 node test/bench.mjs bench
+          echo "=== modèle complet (pour information) ==="
+          TIER=full THROTTLE=3 node test/bench.mjs bench || true
+          echo "=== modèle léger (celui du téléphone) ==="
+          TIER=lite THROTTLE=3 node test/bench.mjs bench
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
@@ -121,6 +136,7 @@ jobs:
 
       - name: Préparer le projet Android
         run: |
+          rm -rf www/models   # l'ancien modèle ne sert plus qu'à fabriquer les enregistrements de test
           npx cap add android
           # plusieurs cœurs pour le modèle : la page doit être « isolée » (en-têtes COOP/COEP sur le serveur interne)
           F=node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java

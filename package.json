@@ -1,15 +1,19 @@
 {
   "name": "tartil",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "Tartil : récitation et mémorisation du Coran (sourates 1 à 3)",
+  "description": "Tartil : récitation et mémorisation du Coran entier (moteur Tilawa)",
   "dependencies": {
     "@capacitor/android": "8.3.8",
     "@capacitor/cli": "8.3.8",
     "@capacitor/core": "8.3.8",
     "@capacitor-community/keep-awake": "8.0.1",
     "@tilawi/quran-asr": "0.1.0",
-    "onnxruntime-web": "1.31.1"
+    "onnxruntime-web": "1.31.1",
+    "@tilawa/core": "2.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }
