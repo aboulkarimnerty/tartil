@@ -11,7 +11,7 @@ const sess = await ort.InferenceSession.create(dir + 'model.onnx');
 const A = process.argv[2] || 'audio', OUT = process.argv[3] || 'bench';
 fs.mkdirSync(OUT, { recursive: true });
 const R = { A: 'Alafasy', H: 'Husary', M: 'Minshawy' };
-const f32 = (file, rate) => { const b = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-']); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
+const f32 = (file, rate) => { const b = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { maxBuffer: 1 << 30 }); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
 const clipFile = (r, s, a) => `${A}/${R[r]}_${String(s).padStart(3, '0')}${String(a).padStart(3, '0')}.mp3`;
 
 async function words(a16) {           // mots + instant de début (s)
