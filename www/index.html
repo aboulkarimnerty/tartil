@@ -43,7 +43,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 18</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 19</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -750,7 +750,7 @@ function follow(final){
   for(const k of[1,2]){
     if(refs.length<=k)continue;
     const shortK=refs[k].words.length<3,hk=hitsK(k).filter(w=>!shortK||strongS(C[w.expectedIndex],heard[w.recognizedIndex]));if(hk.length<needK(k))continue;
-    if(shortK&&k===1&&!r.words.some(w=>w.expectedIndex===n0-1&&okish(w)&&w.recognizedIndex<Math.min(...hk.map(x=>x.recognizedIndex))))continue;
+    if(shortK&&k===1&&!final&&!r.words.some(w=>w.expectedIndex===n0-1&&okish(w)&&w.recognizedIndex<Math.min(...hk.map(x=>x.recognizedIndex))))continue;
     const b=Math.min(...hk.map(w=>w.recognizedIndex));if(!(idx[b]>=0))break;
     const between=k===2?hitsK(1).length:0;if(k===2&&between>=needK(1))continue;
     if(k===2&&ownOnly(2).length<Math.min(3,refs[2].words.length))continue;   // saut du verset suivant : preuve stricte
