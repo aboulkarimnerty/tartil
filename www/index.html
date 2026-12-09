@@ -261,7 +261,8 @@ function onEvent(e,who){
   window.__ev.push({t:performance.now(),e,who});
   if(who==='free'){onFree(e);return}
   const d=decls[who];if(!d)return;
-  if(e.type==='checker'){if(e.location.surah===d.surah)onChecker(e);return}   // les verdicts d'une sourate qu'on vient de quitter arrivent encore
+  if(e.type==='checker'){if(e.location.surah===d.surah&&d.locked)onChecker(e);return}   // une séance qui n'a jamais suivi la personne ne juge rien   // les verdicts d'une sourate qu'on vient de quitter arrivent encore
+  if(e.type==='position'&&e.state==='locked')d.locked=true;
   if(who!==active)return;   // seule la séance qui suit la personne met l'écran à jour
   if(e.type==='position')onPosition(e);
 }
@@ -270,7 +271,8 @@ function onFree(e){
   if(!$('#seek').checked)return;
   if(e.type!=='position'||e.state!=='locked'||!e.observed||!e.observed[0])return;
   const w=e.observed[0].word,d=decls[active],now=performance.now();
-  if(!d||w.surah!==d.surah){newDecl(w.surah,w.ayah,d?d.lockT:now-14000);return}
+  // nouvelle sourate : on la juge depuis son début si la personne vient d'y entrer (les premiers mots, mal reconnus, passent souvent inaperçus)
+  if(!d||w.surah!==d.surah){newDecl(w.surah,w.ayah<=4?1:w.ayah-1,d?d.lockT:now-14000);return}
   if(now-lastProgress>5000&&(last?Math.abs(w.ayah-last.ayah)>1:now-startedAt>5000))newDecl(w.surah,w.ayah,d.lockT);   // même sourate, autre endroit
 }
 function markRange(st,en){
