@@ -42,7 +42,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 21</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 22</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -90,6 +90,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 .w.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
 .w.miss{color:var(--miss);text-decoration:underline wavy var(--miss) 1px;text-underline-offset:.35em}
 .w.add{box-shadow:inset -3px 0 0 var(--bad)}
+.w.unc{color:var(--gold);text-decoration:underline dotted var(--gold) 2px;text-underline-offset:.35em}
 .w.next{box-shadow:inset 0 -3px 0 var(--gold)}
 .w.hid{color:transparent;background:var(--mask);user-select:none}
 .num{display:inline-grid;place-items:center;width:1.35em;height:1.35em;border:2px solid var(--gold);border-radius:50%;font-size:.55em;color:var(--gold);vertical-align:middle;margin-inline:.2em;line-height:1;cursor:pointer}
@@ -106,7 +107,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
   <section class="page" aria-live="polite">
     <div class="ph"><span><b id="sname"></b> · verset <b id="vnum">1</b> / <span id="vtot"></span></span><span id="vstate"></span></div>
     <div class="mushaf" id="mushaf"><p class="verse ar" id="verse">Chargement du texte…</p></div>
-    <div class="legend"><span><i style="background:var(--ok)"></i>récité juste</span><span><i style="background:var(--bad)"></i>mot erroné</span><span><i style="background:var(--miss)"></i>oublié</span><span><i style="background:var(--gold)"></i>mot suivant</span></div>
+    <div class="legend"><span><i style="background:var(--ok)"></i>récité juste</span><span><i style="background:var(--bad)"></i>mot erroné</span><span><i style="background:var(--miss)"></i>oublié</span><span><i style="background:var(--gold);opacity:.6"></i>à vérifier</span><span><i style="background:var(--gold)"></i>mot suivant</span></div>
   </section>
 <style>
 .ctl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin:18px 0}
@@ -225,7 +226,7 @@ function renderSurah(s){
 }
 function cls(s,a,i){
   const k=s+':'+a+':'+i,e=errAt.get(k);
-  if(e)return e.errorClass==='wrong_word'?'bad':e.errorClass==='added_word'?'add ok':'miss';
+  if(e)return e.state==='uncertain'?'unc':e.errorClass==='wrong_word'?'bad':e.errorClass==='added_word'?'add ok':'miss';
   const r=reached.get(s+':'+a);if(r&&r.has(i))return'ok';
   if(last&&listening&&s===last.surah&&isNext(a,i))return'next';
   if(mode==='memo'&&!revealAll&&!hinted.has(k))return'hid';
@@ -258,9 +259,18 @@ function select(s,a,noScroll){
 const NAMES={wrong_word:'mot erroné',omitted_word:'mot oublié',added_word:'mot en trop',skipped_passage:'passage sauté'};
 function onEvent(e,who){
   window.__ev.push({t:performance.now(),e,who});
-  if(who==='free'&&active!=='free'&&e.type==='position'&&e.state==='locked'&&e.observed&&e.observed[0])switchTo('free');   // la recherche a trouvé : elle prend la main
+  if(who==='free'){onFree(e);return}
+  const d=decls[who];if(!d)return;
+  if(e.type==='checker'){if(e.location.surah===d.surah)onChecker(e);return}   // les verdicts d'une sourate qu'on vient de quitter arrivent encore
   if(who!==active)return;   // seule la séance qui suit la personne met l'écran à jour
-  if(e.type==='position')onPosition(e);else if(e.type==='checker')onChecker(e);
+  if(e.type==='position')onPosition(e);
+}
+/* la séance libre cherche dans tout le Coran ; dès qu'elle trouve une autre sourate (ou un autre endroit), on y lance une séance « passage choisi » */
+function onFree(e){
+  if(e.type!=='position'||e.state!=='locked'||!e.observed||!e.observed[0])return;
+  const w=e.observed[0].word,d=decls[active],now=performance.now();
+  if(!d||w.surah!==d.surah){newDecl(w.surah,w.ayah,d?d.lockAt:-1);return}
+  if(now-lastProgress>5000&&(last?Math.abs(w.ayah-last.ayah)>1:now-startedAt>5000))newDecl(w.surah,w.ayah,d.lockAt);   // même sourate, autre endroit
 }
 function markRange(st,en){
   if(st.surah!==en.surah)st={surah:en.surah,ayah:1,word:1};
@@ -278,7 +288,7 @@ function onPosition(e){
     else if(e.state==='ambiguous')setStatus('Plusieurs passages se ressemblent : continuez, je vérifie.');}
   if(e.withdrawn)for(const w of e.withdrawn){const r=reached.get(w.surah+':'+w.ayah);if(r&&r.delete(w.word))paintRef(w)}
   const c=e.observed&&e.observed[0];if(!c||e.state!=='locked')return;
-  lastProgress=performance.now();
+  lastProgress=performance.now();if(decls[active])decls[active].lockAt=ringEnd;
   const prev=last;
   if(c.prefix==='basmala'&&c.word.surah===1&&c.span.start.ayah===2){if(viewS!==1){last=c.word;select(1,c.word.ayah,true)}markRange({surah:1,ayah:1,word:1},{surah:1,ayah:1,word:4})}   // la Basmala est le verset 1 d'Al-Fatiha
   if(c.word.surah!==viewS){last=c.word;select(c.word.surah,c.word.ayah,true)}
@@ -294,11 +304,13 @@ function onPosition(e){
 function onChecker(e){
   const prev=errs.get(e.id);errs.set(e.id,e);
   if(e.errorClass==='skipped_passage'&&e.state==='confirmed'){const key=e.location.surah+':'+e.location.ayah;if(!touched.has(key))touched.set(key,performance.now())}
-  const show=(e.state==='confirmed'||(e.state==='suspected'&&e.due)||(LVL===2&&e.state==='uncertain'&&e.errorClass!=='added_word'))&&!ignored.has(e.id);
+  // « à vérifier » : faute probable que le moteur n'ose pas affirmer (fréquent avec une voix ordinaire) ; affichée sans bip
+  const doubt=LVL>0&&e.state==='uncertain'&&e.errorClass!=='added_word';
+  const show=(e.state==='confirmed'||(e.state==='suspected'&&e.due)||doubt)&&!ignored.has(e.id);
   const k=e.location.surah+':'+e.location.ayah+':'+e.location.word;
   if(show)errAt.set(k,e);else if(errAt.get(k)&&errAt.get(k).id===e.id)errAt.delete(k);
   paintRef(e.location);
-  if(show&&!alerted.has(e.id)){alerted.add(e.id);alertMistake();
+  if(show&&!doubt&&!alerted.has(e.id)){alerted.add(e.id);alertMistake();
     const w=(W[e.location.surah][e.location.ayah]||[])[e.location.word-1]||'';
     toast(`<b>${NAMES[e.errorClass]||'faute'}</b> · verset ${e.location.ayah} : <span class="ar">${esc(w)}</span>`)}
   if(prev&&show===false&&alerted.has(e.id)&&(e.state==='resolved'||e.state==='uncertain'))toast('Faute corrigée ✓');
@@ -310,7 +322,7 @@ function onChecker(e){
 function finalize(key){
   finalized.add(key);const[s,a]=key.split(':').map(Number),L=(W[s][a]||[]).length;if(!L)return;
   const r=reached.get(key)||new Set();
-  const st=Array.from({length:L},(_,i)=>{const e=errAt.get(key+':'+(i+1));if(e&&e.errorClass!=='added_word')return e.errorClass==='wrong_word'?'bad':'miss';return r.has(i+1)?'ok':'miss'});
+  const st=Array.from({length:L},(_,i)=>{const e=errAt.get(key+':'+(i+1));if(e&&e.errorClass!=='added_word'&&(e.state!=='uncertain'||LVL===2))return e.errorClass==='wrong_word'?'bad':'miss';return r.has(i+1)||(e&&e.state==='uncertain')?'ok':'miss'});
   const omit=st.filter((x,i)=>{const e=errAt.get(key+':'+(i+1));return e&&e.errorClass==='omitted_word'}).length;
   const skipped=[...errAt.values()].some(e=>e.errorClass==='skipped_passage'&&e.location.surah===s&&e.location.ayah===a)||(omit>=Math.ceil(L/2)&&r.size<=L-omit);
   if(!skipped&&r.size<0.5*L)return;   // à peine commencé : pas de note
@@ -340,32 +352,35 @@ function alertMistake(){
     o.connect(g).connect(c.destination);o.start(n);o.stop(n+0.22)}catch(e){}
 }
 
-/* ---------- micro : capture maison, pour pouvoir donner le même son à deux séances ---------- */
-// Séance « passage choisi » (démarre tout de suite sur la sourate affichée) et, si la personne récite ailleurs,
-// séance « récitation libre » qui reçoit les 8 dernières secondes puis la suite : elle retrouve le passage, n'importe où.
-let tick=null,actx=null,stream=null,tap=null,ring=[],ringLen=0,sess={},active='',lastProgress=0,lastVoice=0,spawned=false;
+/* ---------- micro : capture maison, le même son va à deux séances ---------- */
+// « Trouver puis juger » : une séance libre cherche en permanence où l'on récite dans tout le Coran ; la sourate en cours
+// est suivie et jugée par une séance « passage choisi » (plus sûre pour les fautes). Changement de sourate : nouvelle séance,
+// à qui l'on donne le son depuis la fin de la précédente (jusqu'à 14 s), pour qu'elle juge aussi les premiers mots.
+let tick=null,actx=null,stream=null,tap=null,ring=[],ringLen=0,ringEnd=0,decls={},free=null,active='',nDecl=0,lastProgress=0,startedAt=0;
 const TAP=`registerProcessor("tartil-tap",class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}
 process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}})`;
-// plus le seuil est bas, moins de fautes finissent « trop floues pour juger » (voix ordinaire, micro de téléphone)
 function policy(){return{minConfidence:[0.6,0.45,0.3][LVL],confirm:{after:'next-word'}}}
-function newSession(name,free){
-  const se=free?tilawa.startFreeRecitation(policy()):tilawa.startMemorization({surah:S,fromAyah:A,toAyah:nAy(S)},policy());
-  se.subscribe(e=>onEvent(e,name));sess[name]=se;return se;
+function ringFrom(sample){   // le son gardé depuis cet échantillon (au plus les 14 dernières secondes)
+  const rate=actx.sampleRate,from=Math.max(sample<0?0:sample-Math.round(rate*0.3),ringEnd-ringLen,ringEnd-rate*14);
+  const out=new Float32Array(Math.max(0,ringEnd-from));let pos=ringEnd-ringLen,o=0;
+  for(const r of ring){const a=Math.max(0,from-pos);if(a<r.length){out.set(r.subarray(a),o);o+=r.length-a}pos+=r.length}
+  return out;
+}
+function newDecl(surah,ayah,fromSample){
+  const name='d'+(++nDecl),se=tilawa.startMemorization({surah,fromAyah:ayah,toAyah:nAy(surah)},policy());
+  const old=decls[active];decls[name]={se,surah,lockAt:ringEnd};se.subscribe(e=>onEvent(e,name));
+  if(actx&&fromSample!==undefined&&fromSample!==null&&ringLen){const a=ringFrom(fromSample);if(a.length)se.pushAudio(a,actx.sampleRate).catch(()=>{})}
+  active=name;tState='';lastProgress=performance.now();
+  if(old){const k=Object.keys(decls).find(n=>decls[n]===old);old.se.end().catch(()=>{}).finally(()=>{try{old.se.dispose()}catch(e){}delete decls[k]})}
 }
 function onPcm(x){
   const rate=actx.sampleRate;let e=0;for(let k=0;k<x.length;k++)e+=x[k]*x[k];const db=10*Math.log10(e/x.length+1e-10);
   $('#lvl').style.width=Math.max(0,Math.min(100,(db+60)*1.8))+'%';
-  if(db>-42){lastLoud=performance.now();lastVoice=lastLoud}
-  ring.push(x);ringLen+=x.length;while(ringLen-ring[0].length>rate*8){ringLen-=ring[0].length;ring.shift()}
-  for(const se of Object.values(sess))se.pushAudio(x,rate).catch(()=>{});
-  // la personne parle mais le passage choisi ne la suit plus depuis 5 s : on lance la recherche dans tout le Coran
-  const now=performance.now();
-  if(!spawned&&$('#seek').checked&&active==='decl'&&now-lastVoice<1000&&now-Math.max(lastProgress,startedAt)>5000){
-    spawned=true;const f=newSession('free',true);const all=new Float32Array(ringLen);let o=0;for(const r of ring){all.set(r,o);o+=r.length}f.pushAudio(all,rate).catch(()=>{});
-    setStatus('Ce n\'est pas ce passage : je cherche où vous en êtes dans le Coran…');
-  }
+  if(db>-42)lastLoud=performance.now();
+  ring.push(x);ringLen+=x.length;ringEnd+=x.length;while(ringLen-ring[0].length>rate*16){ringLen-=ring[0].length;ring.shift()}
+  if(free)free.pushAudio(x,rate).catch(()=>{});
+  for(const d of Object.values(decls))d.se.pushAudio(x,rate).catch(()=>{});
 }
-let startedAt=0;
 async function start(){
   if(!tilawa){toast(loadErr?'Le moteur n\'a pas pu se charger.':'Le moteur se charge encore, un instant…');return}
   if(beepCtx&&beepCtx.state==='suspended')beepCtx.resume();else if(!beepCtx)try{beepCtx=new AudioContext()}catch(e){}
@@ -380,30 +395,26 @@ async function start(){
     actx.createMediaStreamSource(stream).connect(tap).connect(g).connect(actx.destination);
     tap.port.onmessage=ev=>{if(listening)onPcm(ev.data)};
   }catch(e){setStatus(e&&e.name==='NotAllowedError'?'Le micro est refusé : autorisez-le dans les réglages du téléphone.':'Le micro n\'a pas pu s\'ouvrir.');closeMic();return}
-  sess={};ring=[];ringLen=0;spawned=false;
-  const freeOnly=mode==='reciter'&&$('#seek').checked&&A===1&&!LS('tartil-pos');   // jamais rien choisi : on écoute partout
-  newSession(freeOnly?'free':'decl',freeOnly);active=freeOnly?'free':'decl';
-  listening=true;startedAt=lastLoud=lastProgress=performance.now();lastVoice=0;setMicUI(true);
-  setStatus(`J'écoute… récitez à partir de ${esc(Q[S-1].tr)}, verset ${A}${$('#seek').checked?' (ou n\'importe quel autre passage)':''}.`);
+  ring=[];ringLen=0;ringEnd=0;decls={};active='';
+  newDecl(S,A,null);
+  free=$('#seek').checked?tilawa.startFreeRecitation(policy()):null;if(free)free.subscribe(e=>onEvent(e,'free'));
+  listening=true;startedAt=lastLoud=lastProgress=performance.now();setMicUI(true);
+  setStatus(`J'écoute… récitez à partir de ${esc(Q[S-1].tr)}, verset ${A}${free?' (ou n\'importe quel autre passage)':''}.`);
   try{window.Capacitor&&Capacitor.Plugins.KeepAwake&&Capacitor.Plugins.KeepAwake.keepAwake()}catch(e){}
   clearInterval(tick);tick=setInterval(()=>{if(listening&&$('#autostop').checked&&performance.now()-lastLoud>15000){setStatus('Arrêt après 15 s de silence.');stop()}},1000);
-}
-function switchTo(name){
-  if(active===name)return;const old=sess[active];active=name;
-  if(old){delete sess[Object.keys(sess).find(k=>sess[k]===old)];old.end().catch(()=>{}).finally(()=>old.dispose())}
-  tState='';
 }
 function closeMic(){try{tap&&tap.disconnect();actx&&actx.close()}catch(e){}stream&&stream.getTracks().forEach(t=>t.stop());tap=actx=stream=null}
 async function stop(){
   if(!listening)return;listening=false;stopping=true;clearInterval(tick);setMicUI(false);closeMic();
   setStatus('Je termine l\'analyse…');
-  for(const[name,se]of Object.entries(sess)){try{await se.end()}catch(e){console.warn(e)}}
+  const all=[...Object.values(decls).map(d=>d.se),...(free?[free]:[])];
+  for(const se of all){try{await se.end()}catch(e){console.warn(e)}}
   for(const key of touched.keys())if(!finalized.has(key))finalize(key);
   const n=[...errAt.values()].filter(e=>e.state==='confirmed').length,v=[...touched.keys()].filter(k=>finalized.has(k)).length;
   setStatus(v?`Séance terminée : ${v} verset${v>1?'s':''} suivi${v>1?'s':''}, ${n} faute${n>1?'s':''}. Touchez un mot coloré pour le détail.`:'Séance terminée : je n\'ai rien reconnu. Rapprochez le téléphone et récitez un peu plus fort.');
   if(last)paintRef(nextOf(last));
-  for(const se of Object.values(sess))try{se.dispose()}catch(e){}
-  sess={};stopping=false;
+  for(const se of all)try{se.dispose()}catch(e){}
+  decls={};free=null;stopping=false;
   try{window.Capacitor&&Capacitor.Plugins.KeepAwake&&Capacitor.Plugins.KeepAwake.allowSleep()}catch(e){}
 }
 function setMicUI(on){$('#mic').classList.toggle('on',on);$('#mic').setAttribute('aria-label',on?'Arrêter':'Commencer la récitation');if(!on)$('#lvl').style.width='0'}
@@ -415,7 +426,7 @@ const PH={a:'َ',i:'ِ',u:'ُ',A:'َا',I:'ِي',U:'ُو','~':'ّ','|':' '};
 const phon=p=>p?p.replace(/[aiuAIU~|]/g,c=>PH[c]):'';
 function wordInfo(a,i){
   const s=viewS,k=s+':'+a+':'+i,e=errAt.get(k),w=(W[s][a]||[])[i-1]||'';
-  if(e)toast(`<span class="ar">${esc(w)}</span> — <b>${NAMES[e.errorClass]||'faute'}</b>${e.expected?`<br>Attendu : <span class="ar">${esc(phon(e.expected))}</span>`:''}${e.observed?`<br>Entendu : <span class="ar">${esc(phon(e.observed))}</span>`:''}<br><button data-x="ignore" data-id="${e.id}">Ce n'est pas une erreur</button><button data-x="play" data-a="${a}">Écouter le verset</button>`);
+  if(e)toast(`<span class="ar">${esc(w)}</span> — <b>${e.state==='uncertain'?'à vérifier : ':''}${NAMES[e.errorClass]||'faute'}</b>${e.expected?`<br>Attendu : <span class="ar">${esc(phon(e.expected))}</span>`:''}${e.observed?`<br>Entendu : <span class="ar">${esc(phon(e.observed))}</span>`:''}<br><button data-x="ignore" data-id="${e.id}">Ce n'est pas une erreur</button><button data-x="play" data-a="${a}">Écouter le verset</button>`);
   else toast(`<span class="ar">${esc(w)}</span> — verset ${a}<br><button data-x="from" data-a="${a}">Commencer à ce verset</button><button data-x="play" data-a="${a}">Écouter le verset</button>`);
 }
 function notError(id){
