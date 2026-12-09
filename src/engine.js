@@ -10,7 +10,7 @@ window.TartilEngine = {
   async load({ tier, reference, onProgress }) {
     const base = new URL('tilawa/v2/', location.href).href;
     const threads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) >> 1)) : 1;
-    return createTilawa({ tier, assetBase: base, reference, storage: noStore, wasmPaths: base + 'runtime/ort/', threads, onProgress });
+    return createTilawa({ tier, assetBase: base, reference, storage: noStore, wasmPaths: base + 'runtime/ort/', threads, onProgress, recordEvidence: true });   // les sons décodés sont réutilisés par la séance qui juge
   },
 };
 window.dispatchEvent(new Event('tartil-engine'));

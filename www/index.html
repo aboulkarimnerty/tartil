@@ -267,10 +267,11 @@ function onEvent(e,who){
 }
 /* la séance libre cherche dans tout le Coran ; dès qu'elle trouve une autre sourate (ou un autre endroit), on y lance une séance « passage choisi » */
 function onFree(e){
+  if(!$('#seek').checked)return;
   if(e.type!=='position'||e.state!=='locked'||!e.observed||!e.observed[0])return;
   const w=e.observed[0].word,d=decls[active],now=performance.now();
-  if(!d||w.surah!==d.surah){newDecl(w.surah,w.ayah,d?d.lockAt:-1);return}
-  if(now-lastProgress>5000&&(last?Math.abs(w.ayah-last.ayah)>1:now-startedAt>5000))newDecl(w.surah,w.ayah,d.lockAt);   // même sourate, autre endroit
+  if(!d||w.surah!==d.surah){newDecl(w.surah,w.ayah,d?d.lockT:now-14000);return}
+  if(now-lastProgress>5000&&(last?Math.abs(w.ayah-last.ayah)>1:now-startedAt>5000))newDecl(w.surah,w.ayah,d.lockT);   // même sourate, autre endroit
 }
 function markRange(st,en){
   if(st.surah!==en.surah)st={surah:en.surah,ayah:1,word:1};
@@ -288,7 +289,7 @@ function onPosition(e){
     else if(e.state==='ambiguous')setStatus('Plusieurs passages se ressemblent : continuez, je vérifie.');}
   if(e.withdrawn)for(const w of e.withdrawn){const r=reached.get(w.surah+':'+w.ayah);if(r&&r.delete(w.word))paintRef(w)}
   const c=e.observed&&e.observed[0];if(!c||e.state!=='locked')return;
-  lastProgress=performance.now();if(decls[active])decls[active].lockAt=ringEnd;
+  lastProgress=performance.now();if(decls[active])decls[active].lockT=lastProgress;
   const prev=last;
   if(c.prefix==='basmala'&&c.word.surah===1&&c.span.start.ayah===2){if(viewS!==1){last=c.word;select(1,c.word.ayah,true)}markRange({surah:1,ayah:1,word:1},{surah:1,ayah:1,word:4})}   // la Basmala est le verset 1 d'Al-Fatiha
   if(c.word.surah!==viewS){last=c.word;select(c.word.surah,c.word.ayah,true)}
@@ -352,34 +353,32 @@ function alertMistake(){
     o.connect(g).connect(c.destination);o.start(n);o.stop(n+0.22)}catch(e){}
 }
 
-/* ---------- micro : capture maison, le même son va à deux séances ---------- */
-// « Trouver puis juger » : une séance libre cherche en permanence où l'on récite dans tout le Coran ; la sourate en cours
-// est suivie et jugée par une séance « passage choisi » (plus sûre pour les fautes). Changement de sourate : nouvelle séance,
-// à qui l'on donne le son depuis la fin de la précédente (jusqu'à 14 s), pour qu'elle juge aussi les premiers mots.
-let tick=null,actx=null,stream=null,tap=null,ring=[],ringLen=0,ringEnd=0,decls={},free=null,active='',nDecl=0,lastProgress=0,startedAt=0;
+/* ---------- micro : un seul passage du modèle, deux séances ---------- */
+// « Trouver puis juger » : la séance libre écoute le micro (c'est elle qui fait tourner le modèle) et cherche en permanence
+// où l'on récite dans tout le Coran. Les sons qu'elle décode sont transmis, sans recalcul, à une séance « passage choisi »
+// qui suit et juge la sourate en cours (plus sûre pour les fautes). Changement de sourate : nouvelle séance, à qui l'on
+// redonne les sons décodés depuis la fin de la précédente (14 s au plus), pour qu'elle juge aussi les premiers mots.
+let tick=null,actx=null,stream=null,tap=null,decls={},free=null,active='',nDecl=0,lastProgress=0,startedAt=0,fwd=0,evT=[];
 const TAP=`registerProcessor("tartil-tap",class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}
 process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}})`;
 function policy(){return{minConfidence:[0.6,0.45,0.3][LVL],confirm:{after:'next-word'}}}
-function ringFrom(sample){   // le son gardé depuis cet échantillon (au plus les 14 dernières secondes)
-  const rate=actx.sampleRate,from=Math.max(sample<0?0:sample-Math.round(rate*0.3),ringEnd-ringLen,ringEnd-rate*14);
-  const out=new Float32Array(Math.max(0,ringEnd-from));let pos=ringEnd-ringLen,o=0;
-  for(const r of ring){const a=Math.max(0,from-pos);if(a<r.length){out.set(r.subarray(a),o);o+=r.length-a}pos+=r.length}
-  return out;
-}
-function newDecl(surah,ayah,fromSample){
+function newDecl(surah,ayah,fromT){
   const name='d'+(++nDecl),se=tilawa.startMemorization({surah,fromAyah:ayah,toAyah:nAy(surah)},policy());
-  const old=decls[active];decls[name]={se,surah,lockAt:ringEnd};se.subscribe(e=>onEvent(e,name));
-  if(actx&&fromSample!==undefined&&fromSample!==null&&ringLen){const a=ringFrom(fromSample);if(a.length)se.pushAudio(a,actx.sampleRate).catch(()=>{})}
+  const old=decls[active];decls[name]={se,surah,lockT:performance.now()};se.subscribe(e=>onEvent(e,name));
   active=name;tState='';lastProgress=performance.now();
-  if(old){const k=Object.keys(decls).find(n=>decls[n]===old);old.se.end().catch(()=>{}).finally(()=>{try{old.se.dispose()}catch(e){}delete decls[k]})}
+  if(fromT!=null&&free){const ev=free.evidence(),lim=Math.max(fromT-300,performance.now()-14000);for(let k=0;k<fwd;k++)if(evT[k]>=lim)try{se.pushEvidence(ev[k])}catch(e){}}
+  if(old){const k=Object.keys(decls).find(n=>decls[n]===old);try{old.se.endEvidence()}catch(e){}try{old.se.dispose()}catch(e){}delete decls[k]}
 }
+function forward(){
+  if(!free)return;const ev=free.evidence(),d=decls[active],now=performance.now();
+  for(;fwd<ev.length;fwd++){evT[fwd]=now;if(d)try{d.se.pushEvidence(ev[fwd])}catch(e){console.warn(e)}}
+}
+let chain=Promise.resolve();
 function onPcm(x){
   const rate=actx.sampleRate;let e=0;for(let k=0;k<x.length;k++)e+=x[k]*x[k];const db=10*Math.log10(e/x.length+1e-10);
   $('#lvl').style.width=Math.max(0,Math.min(100,(db+60)*1.8))+'%';
   if(db>-42)lastLoud=performance.now();
-  ring.push(x);ringLen+=x.length;ringEnd+=x.length;while(ringLen-ring[0].length>rate*16){ringLen-=ring[0].length;ring.shift()}
-  if(free)free.pushAudio(x,rate).catch(()=>{});
-  for(const d of Object.values(decls))d.se.pushAudio(x,rate).catch(()=>{});
+  chain=chain.then(()=>free&&free.pushAudio(x,rate)).then(forward).catch(e=>console.warn(e));
 }
 async function start(){
   if(!tilawa){toast(loadErr?'Le moteur n\'a pas pu se charger.':'Le moteur se charge encore, un instant…');return}
@@ -395,11 +394,11 @@ async function start(){
     actx.createMediaStreamSource(stream).connect(tap).connect(g).connect(actx.destination);
     tap.port.onmessage=ev=>{if(listening)onPcm(ev.data)};
   }catch(e){setStatus(e&&e.name==='NotAllowedError'?'Le micro est refusé : autorisez-le dans les réglages du téléphone.':'Le micro n\'a pas pu s\'ouvrir.');closeMic();return}
-  ring=[];ringLen=0;ringEnd=0;decls={};active='';
+  decls={};active='';fwd=0;evT=[];chain=Promise.resolve();
+  free=tilawa.startFreeRecitation(policy());free.subscribe(e=>onEvent(e,'free'));
   newDecl(S,A,null);
-  free=$('#seek').checked?tilawa.startFreeRecitation(policy()):null;if(free)free.subscribe(e=>onEvent(e,'free'));
   listening=true;startedAt=lastLoud=lastProgress=performance.now();setMicUI(true);
-  setStatus(`J'écoute… récitez à partir de ${esc(Q[S-1].tr)}, verset ${A}${free?' (ou n\'importe quel autre passage)':''}.`);
+  setStatus(`J'écoute… récitez à partir de ${esc(Q[S-1].tr)}, verset ${A}${$('#seek').checked?' (ou n\'importe quel autre passage)':''}.`);
   try{window.Capacitor&&Capacitor.Plugins.KeepAwake&&Capacitor.Plugins.KeepAwake.keepAwake()}catch(e){}
   clearInterval(tick);tick=setInterval(()=>{if(listening&&$('#autostop').checked&&performance.now()-lastLoud>15000){setStatus('Arrêt après 15 s de silence.');stop()}},1000);
 }
@@ -407,8 +406,9 @@ function closeMic(){try{tap&&tap.disconnect();actx&&actx.close()}catch(e){}strea
 async function stop(){
   if(!listening)return;listening=false;stopping=true;clearInterval(tick);setMicUI(false);closeMic();
   setStatus('Je termine l\'analyse…');
+  await chain;try{if(free)await free.end()}catch(e){console.warn(e)}forward();
   const all=[...Object.values(decls).map(d=>d.se),...(free?[free]:[])];
-  for(const se of all){try{await se.end()}catch(e){console.warn(e)}}
+  for(const d of Object.values(decls))try{d.se.endEvidence()}catch(e){console.warn(e)}
   for(const key of touched.keys())if(!finalized.has(key))finalize(key);
   const n=[...errAt.values()].filter(e=>e.state==='confirmed').length,v=[...touched.keys()].filter(k=>finalized.has(k)).length;
   setStatus(v?`Séance terminée : ${v} verset${v>1?'s':''} suivi${v>1?'s':''}, ${n} faute${n>1?'s':''}. Touchez un mot coloré pour le détail.`:'Séance terminée : je n\'ai rien reconnu. Rapprochez le téléphone et récitez un peu plus fort.');
