@@ -149,7 +149,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <label class="opt"><input type="checkbox" id="snd" checked> Son à chaque faute</label>
     <label class="opt"><input type="checkbox" id="vib" checked> Vibrer à chaque faute</label>
     <label class="opt">Exigence : <select id="lvlSel"><option value="0">Souple</option><option value="1">Normale</option><option value="2">Stricte</option></select></label>
-    <label class="opt">Modèle : <select id="tierSel"><option value="full">Complet (68 Mo, conseillé)</option><option value="lite">Léger (25 Mo, pour petits téléphones)</option></select></label>
+    <label class="opt">Modèle : <select id="tierSel"><option value="lite">Léger (25 Mo, rapide, conseillé)</option><option value="full">Complet (68 Mo, plus lourd : peut ralentir)</option></select></label>
   </div>
   <div class="row">
     <button id="listen">▶ Écouter le verset</button>
@@ -476,7 +476,7 @@ const goTo=e=>{const b=e.target.closest('[data-g]');if(!b)return;const[s,a]=b.da
 $('#mistakes').addEventListener('click',goTo);$('#surList').addEventListener('click',goTo);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&listening){stop();setTimeout(()=>setStatus('Écoute arrêtée : Tartil est passée en arrière-plan. Appuyez sur le micro pour reprendre.'),400)}});
 const tierQ=new URLSearchParams(location.search).get('tier');
-const TIER=tierQ||LS('tartil-tier')||'full';$('#tierSel').value=TIER;
+const TIER=tierQ||LS('tartil-tier')||'lite';$('#tierSel').value=TIER;
 $('#tierSel').onchange=()=>{LS('tartil-tier',$('#tierSel').value);toast('Le nouveau modèle sera utilisé au prochain démarrage de Tartil.')};
 
 /* ---------- démarrage ---------- */

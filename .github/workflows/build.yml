@@ -122,10 +122,8 @@ jobs:
           ls audio | wc -l
           npm install --no-save playwright@1.49.1 onnxruntime-node@1.31.1 --onnxruntime-node-install-cuda=skip
           node test/make-audio.mjs audio bench
-          echo "=== modèle léger (pour information) ==="
-          TIER=lite THROTTLE=3 node test/bench.mjs bench || true
-          echo "=== modèle complet (celui du téléphone) ==="
-          TIER=full THROTTLE=3 node test/bench.mjs bench
+          echo "=== modèle léger (celui du téléphone) ==="
+          TIER=lite THROTTLE=3 node test/bench.mjs bench
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
