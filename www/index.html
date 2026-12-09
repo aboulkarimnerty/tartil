@@ -42,7 +42,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
 <header>
   <div class="wrap">
     <div class="top">
-      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 20</small></h1>
+      <h1>Tartil<small>Récitation, mémorisation et suivi — Coran entier · version 21</small></h1>
       <span class="sync" id="sync">Progrès enregistrés sur ce téléphone</span>
     </div>
     <nav class="modes" role="tablist">
@@ -149,7 +149,7 @@ h1 small{display:block;font-size:14px;font-weight:400;color:#b9c4d2;margin-top:3
     <label class="opt"><input type="checkbox" id="snd" checked> Son à chaque faute</label>
     <label class="opt"><input type="checkbox" id="vib" checked> Vibrer à chaque faute</label>
     <label class="opt">Exigence : <select id="lvlSel"><option value="0">Souple</option><option value="1">Normale</option><option value="2">Stricte</option></select></label>
-    <label class="opt">Modèle : <select id="tierSel"><option value="lite">Léger (25 Mo, rapide)</option><option value="full">Complet (68 Mo, plus précis)</option></select></label>
+    <label class="opt">Modèle : <select id="tierSel"><option value="full">Complet (68 Mo, conseillé)</option><option value="lite">Léger (25 Mo, pour petits téléphones)</option></select></label>
   </div>
   <div class="row">
     <button id="listen">▶ Écouter le verset</button>
@@ -294,7 +294,7 @@ function onPosition(e){
 function onChecker(e){
   const prev=errs.get(e.id);errs.set(e.id,e);
   if(e.errorClass==='skipped_passage'&&e.state==='confirmed'){const key=e.location.surah+':'+e.location.ayah;if(!touched.has(key))touched.set(key,performance.now())}
-  const show=(e.state==='confirmed'||(e.state==='suspected'&&e.due))&&!ignored.has(e.id);
+  const show=(e.state==='confirmed'||(e.state==='suspected'&&e.due)||(LVL===2&&e.state==='uncertain'&&e.errorClass!=='added_word'))&&!ignored.has(e.id);
   const k=e.location.surah+':'+e.location.ayah+':'+e.location.word;
   if(show)errAt.set(k,e);else if(errAt.get(k)&&errAt.get(k).id===e.id)errAt.delete(k);
   paintRef(e.location);
@@ -346,7 +346,8 @@ function alertMistake(){
 let tick=null,actx=null,stream=null,tap=null,ring=[],ringLen=0,sess={},active='',lastProgress=0,lastVoice=0,spawned=false;
 const TAP=`registerProcessor("tartil-tap",class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}
 process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}})`;
-function policy(){return{minConfidence:[0.75,0.6,0.45][LVL],confirm:{after:'next-word'}}}
+// plus le seuil est bas, moins de fautes finissent « trop floues pour juger » (voix ordinaire, micro de téléphone)
+function policy(){return{minConfidence:[0.6,0.45,0.3][LVL],confirm:{after:'next-word'}}}
 function newSession(name,free){
   const se=free?tilawa.startFreeRecitation(policy()):tilawa.startMemorization({surah:S,fromAyah:A,toAyah:nAy(S)},policy());
   se.subscribe(e=>onEvent(e,name));sess[name]=se;return se;
@@ -469,13 +470,13 @@ $('#reveal').onclick=()=>{revealAll=!revealAll;$('#reveal').textContent=revealAl
 $('#listen').onclick=()=>{if(!player.paused){player.pause();setStatus('Écoute arrêtée.');return}playVerse()};
 $('#loop').onchange=()=>{player.loop=$('#loop').checked};
 if(LS('tartil-rec'))$('#reciter').value=LS('tartil-rec');$('#reciter').onchange=()=>LS('tartil-rec',$('#reciter').value);
-$('#lvlSel').value=String(LVL);$('#lvlSel').onchange=()=>{LVL=+$('#lvlSel').value;LS('tartil-lvl',LVL);toast(['Souple : seules les fautes nettes sont signalées.','Normale : réglage conseillé.','Stricte : signale aussi les fautes moins sûres (plus de fausses alertes possibles).'][LVL]+(listening?' (à partir de la prochaine séance)':''))};
+$('#lvlSel').value=String(LVL);$('#lvlSel').onchange=()=>{LVL=+$('#lvlSel').value;LS('tartil-lvl',LVL);toast(['Souple : seules les fautes nettes sont signalées.','Normale : réglage conseillé, signale aussi les fautes un peu moins nettes.','Stricte : signale même les fautes douteuses (plus de fausses alertes possibles).'][LVL]+(listening?' (à partir de la prochaine séance)':''))};
 $('#review').onclick=()=>{const L=dueList();if(!L.length)return;document.querySelector('[data-m=memo]').click();select(L[0][0],L[0][1])};
 const goTo=e=>{const b=e.target.closest('[data-g]');if(!b)return;const[s,a]=b.dataset.g.split(':').map(Number);document.querySelector('[data-m=memo]').click();select(s,a)};
 $('#mistakes').addEventListener('click',goTo);$('#surList').addEventListener('click',goTo);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&listening){stop();setTimeout(()=>setStatus('Écoute arrêtée : Tartil est passée en arrière-plan. Appuyez sur le micro pour reprendre.'),400)}});
 const tierQ=new URLSearchParams(location.search).get('tier');
-const TIER=tierQ||LS('tartil-tier')||'lite';$('#tierSel').value=TIER;
+const TIER=tierQ||LS('tartil-tier')||'full';$('#tierSel').value=TIER;
 $('#tierSel').onchange=()=>{LS('tartil-tier',$('#tierSel').value);toast('Le nouveau modèle sera utilisé au prochain démarrage de Tartil.')};
 
 /* ---------- démarrage ---------- */
